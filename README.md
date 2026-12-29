@@ -26,52 +26,65 @@
 ### 构建与运行
 
 ```bash
-# 编译
+# 编译全部模块
 mvn compile
 
-# 运行
-mvn compile exec:java
+# 安装 core 并启动桌面端
+mvn -pl desktop -am install -DskipTests
+mvn -pl desktop javafx:run
+
+# 运行引擎 CLI 工具
+mvn -pl cli exec:java
 ```
 
 > Windows 下需指定 JDK 17 路径：
 > ```bash
 > set JAVA_HOME="C:\Program Files\Java\jdk-17"
-> mvn compile exec:java
+> mvn -pl desktop -am install -DskipTests
+> mvn -pl desktop javafx:run
 > ```
 
 ## 项目结构
 
 ```
-src/main/java/com/chess/
-├── Main.java                    # 程序入口
-├── model/
-│   ├── Board.java               # 棋盘（10×9 网格）
-│   ├── Piece.java               # 棋子基类
-│   ├── PieceType.java           # 棋子类型枚举
-│   ├── Color.java               # 颜色枚举（RED/BLACK）
-│   ├── Move.java                # 着法（execute/undo 支持搜索树）
-│   └── MoveValidator.java       # 所有移动规则、将军检测、将帅对面检测
-├── pieces/
-│   ├── King.java                # 将/帥
-│   ├── Advisor.java             # 士/仕
-│   ├── Elephant.java            # 象/相（含巡河限制）
-│   ├── Horse.java               # 马（含蹩马腿）
-│   ├── Chariot.java             # 车
-│   ├── Cannon.java              # 炮/砲（含翻山吃子）
-│   └── Pawn.java                # 兵/卒（含过河横向移动）
-├── ai/
-│   ├── ChessAI.java             # Alpha-Beta 搜索 + PVS + LMR + 置换表 + 静态搜索
-│   ├── Evaluator.java           # 局面评估（子力值 + PST + 王安全）
-│   ├── ChessEngine.java         # 引擎接口
-│   ├── OurEngine.java           # 自有引擎包装
-│   ├── ElephantEyeEngine.java   # 外部 UCCI 引擎适配器（可选）
-│   ├── EngineCLI.java           # 引擎 CLI 测试工具
-│   └── Difficulty.java          # 难度枚举（EASY/MEDIUM/HARD）
-├── view/
-│   ├── BoardCanvas.java         # JavaFX Canvas 绘制棋盘与棋子
-│   └── GameView.java            # 游戏主窗口与工具栏
-└── controller/
-    └── GameController.java      # 状态机（玩家回合 → AI 思考 → 玩家回合）
+chinese-chess/
+├── core/src/main/java/com/chess/    # 纯 Java 核心（无 JavaFX / 进程 / IO 依赖）
+│   ├── model/
+│   │   ├── Board.java               # 棋盘（10×9 网格）
+│   │   ├── Piece.java               # 棋子基类
+│   │   ├── PieceType.java           # 棋子类型枚举
+│   │   ├── Color.java               # 颜色枚举（RED/BLACK）
+│   │   ├── Move.java                # 着法（execute/undo 支持搜索树）
+│   │   └── MoveValidator.java       # 所有移动规则、将军检测、将帅对面检测
+│   ├── pieces/
+│   │   ├── King.java                # 将/帥
+│   │   ├── Advisor.java             # 士/仕
+│   │   ├── Elephant.java            # 象/相（含巡河限制）
+│   │   ├── Horse.java               # 马（含蹩马腿）
+│   │   ├── Chariot.java             # 车
+│   │   ├── Cannon.java              # 炮/砲（含翻山吃子）
+│   │   └── Pawn.java                # 兵/卒（含过河横向移动）
+│   └── ai/
+│       ├── ChessAI.java             # Alpha-Beta 搜索 + PVS + LMR + 置换表 + 静态搜索
+│       ├── Evaluator.java           # 局面评估（子力值 + PST + 王安全）
+│       ├── OpeningBook.java         # 开局库
+│       ├── EndgameTable.java        # 残局表
+│       ├── ChessEngine.java         # 引擎接口
+│       ├── OurEngine.java           # 自有引擎包装
+│       └── Difficulty.java          # 难度枚举（EASY/MEDIUM/HARD）
+├── desktop/src/main/
+│   ├── java/com/chess/
+│   │   ├── Main.java                # 桌面程序入口
+│   │   ├── view/
+│   │   │   ├── BoardCanvas.java     # JavaFX Canvas 绘制棋盘与棋子
+│   │   │   └── GameView.java        # 游戏主窗口与工具栏
+│   │   ├── controller/
+│   │   │   └── GameController.java  # 状态机（玩家回合 → AI 思考 → 玩家回合）
+│   │   └── engine/
+│   │       └── ElephantEyeEngine.java # 外部 UCCI 引擎适配器（可选）
+│   └── resources/fonts/             # 楷体 / 仿宋字体
+└── cli/src/main/java/com/chess/ai/
+    └── EngineCLI.java               # 引擎 CLI 测试工具
 ```
 
 ## AI 算法

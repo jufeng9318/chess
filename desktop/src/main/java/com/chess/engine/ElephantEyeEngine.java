@@ -1,5 +1,6 @@
-package com.chess.ai;
+package com.chess.engine;
 
+import com.chess.ai.ChessEngine;
 import com.chess.model.*;
 import java.io.*;
 import java.util.*;
