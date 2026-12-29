@@ -13,6 +13,7 @@
         <module>core</module>
         <module>desktop</module>
         <module>cli</module>
+        <module>web</module>
     </modules>
 
     <properties>
@@ -20,6 +21,7 @@
         <maven.compiler.target>17</maven.compiler.target>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <javafx.version>21</javafx.version>
+        <teavm.version>0.17.1</teavm.version>
     </properties>
 
     <build>

@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>中国象棋 · TeaVM core 加载测试</title>
+  <style>
+    body { background: #1b1b1f; color: #eee; font-family: system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; padding: 16px; }
+    pre { white-space: pre-wrap; word-break: break-all; font-size: 13px; line-height: 1.5; }
+  </style>
+</head>
+<body>
+  <h3>中国象棋 · TeaVM core 加载测试</h3>
+  <pre id="out">加载中...</pre>
+  <script src="js/gen/core.js"></script>
+  <script>
+    (function () {
+      var out = [];
+      try {
+        out.push("version = " + chessVersion());
+        out.push("newGame = " + chessNewGame(1));
+        out.push("select = " + chessClickCell(7, 1));
+        out.push("move = " + chessClickCell(7, 4));
+        out.push("applyAi = " + chessApplyAiMove(0, 7, 2, 6));
+        out.push("undo = " + chessUndo());
+      } catch (e) {
+        out.push("ERROR: " + (e && e.stack || e));
+      }
+      document.getElementById("out").textContent = out.join("\n\n");
+    })();
+  </script>
+</body>
+</html>

@@ -2,7 +2,7 @@ package com.chess.controller;
 
 import com.chess.ai.ChessEngine;
 import com.chess.ai.Difficulty;
-import com.chess.ai.OurEngine;
+import com.chess.engine.ParallelOurEngine;
 import com.chess.game.AiRunner;
 import com.chess.model.Board;
 import com.chess.model.Color;
@@ -22,7 +22,7 @@ public class FxAiRunner implements AiRunner {
         // 复用同一引擎以保留置换表；难度变化或已被 cancel 时重建
         if (engine == null || engineDifficulty != difficulty) {
             if (engine != null) engine.shutdown();
-            engine = new OurEngine(difficulty);
+            engine = new ParallelOurEngine(difficulty);
             engineDifficulty = difficulty;
         }
         final ChessEngine currentEngine = engine;

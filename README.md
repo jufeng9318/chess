@@ -29,6 +29,9 @@
 # 编译全部模块
 mvn compile
 
+# 构建全部模块（含 TeaVM 把 core 编译为 web/target/generated-webapp/js/gen/core.js）
+mvn package
+
 # 安装 core 并启动桌面端
 mvn -pl desktop -am install -DskipTests
 mvn -pl desktop javafx:run
@@ -83,8 +86,12 @@ chinese-chess/
 │   │   └── engine/
 │   │       └── ElephantEyeEngine.java # 外部 UCCI 引擎适配器（可选）
 │   └── resources/fonts/             # 楷体 / 仿宋字体
-└── cli/src/main/java/com/chess/ai/
-    └── EngineCLI.java               # 引擎 CLI 测试工具
+├── cli/src/main/java/com/chess/ai/
+│   └── EngineCLI.java               # 引擎 CLI 测试工具
+└── web/                             # Web 端（TeaVM 编译 core）
+    ├── src/main/java/com/chess/web/
+    │   └── ChessWebBridge.java      # @JSExport 桥接（newGame/clickCell/undo/...）
+    └── src/main/webapp/             # 静态页面，js/gen/core.js 为构建产物
 ```
 
 ## AI 算法

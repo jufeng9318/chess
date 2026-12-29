@@ -2,7 +2,6 @@ package com.chess.ai;
 
 import com.chess.model.*;
 import java.util.*;
-import java.util.concurrent.*;
 
 /**
  * 中国象棋 AI — 专家增强版
@@ -26,9 +25,6 @@ public class ChessAI {
     private long searchStartMs = 0;
     private static final long TIME_LIMIT_MS = 8000;
     private static final long SOFT_TIME_LIMIT_MS = 6000;
-
-    // 多线程搜索参数
-    private static final int THREAD_COUNT = Math.max(1, Runtime.getRuntime().availableProcessors() - 1);
 
     // Zobrist 哈希（包含位置信息）
     private static final long[][][][] PIECE_KEYS = new long[10][9][7][2];
@@ -60,6 +56,7 @@ public class ChessAI {
     private final Move[][] killers = new Move[64][2];
 
     public ChessAI(Difficulty difficulty) {
+        this.difficulty = difficulty;
         this.maxDepth = switch (difficulty) {
             case EASY -> 4;
             case MEDIUM -> 6;
@@ -69,41 +66,50 @@ public class ChessAI {
         Arrays.fill(ttHash, TT_EMPTY);
     }
 
+    private final Difficulty difficulty;
     private Move lastBestMove = null;
     private int lastBestScore = Integer.MIN_VALUE + 1;
 
     // 开局库
     private final OpeningBook openingBook = new OpeningBook();
 
+    /** 单线程搜索最佳着法（Web 端直接使用；桌面端并行版本见 ParallelChessAI） */
     public Move getBestMove(Board board, Color color) {
-        nodesSearched = 0;
-        searchStartMs = System.currentTimeMillis();
-        Arrays.fill(historyRed,   0);
-        Arrays.fill(historyBlack, 0);
+        beginSearch();
 
         // 优先查询开局库
-        Move bookMove = openingBook.findBookMove(board, color);
+        Move bookMove = findBookMove(board, color);
         if (bookMove != null) {
             System.out.println("[AI] Book move: " + bookMove);
             return bookMove;
         }
 
-        List<Move> rootMoves = MoveValidator.getAllLegalMoves(board, color);
+        List<Move> rootMoves = orderedRootMoves(board, color);
         if (rootMoves.isEmpty()) return null;
-
-        // 按 MVV-LVA 预排序
-        rootMoves.sort((a, b) -> mvvScore(b) - mvvScore(a));
-
-        // 多线程搜索（仅HARD模式且线程数>1）
-        if (THREAD_COUNT > 1 && maxDepth >= 8) {
-            return getBestMoveParallel(board, color, rootMoves);
-        }
 
         return getBestMoveSingle(board, color, rootMoves);
     }
 
-    /** 单线程搜索（提取自原getBestMove） */
-    private Move getBestMoveSingle(Board board, Color color, List<Move> rootMoves) {
+    /** 初始化一次搜索的计时与启发式数据；并行搜索时由外层统一调用 */
+    public void beginSearch() {
+        nodesSearched = 0;
+        searchStartMs = System.currentTimeMillis();
+        Arrays.fill(historyRed,   0);
+        Arrays.fill(historyBlack, 0);
+    }
+
+    /** 查询开局库着法 */
+    public Move findBookMove(Board board, Color color) {
+        return openingBook.findBookMove(board, color);
+    }
+
+    /** 生成按 MVV-LVA 排序的根着法，并把上一层最佳着法提前 */
+    public List<Move> orderedRootMoves(Board board, Color color) {
+        List<Move> rootMoves = MoveValidator.getAllLegalMoves(board, color);
+        if (rootMoves.isEmpty()) return rootMoves;
+
+        rootMoves.sort((a, b) -> mvvScore(b) - mvvScore(a));
+
         // 根节点缓存：将上一层的最佳着法移到最前面优先搜索
         if (lastBestMove != null) {
             for (int i = 0; i < rootMoves.size(); i++) {
@@ -116,7 +122,11 @@ public class ChessAI {
                 }
             }
         }
+        return rootMoves;
+    }
 
+    /** 单线程搜索（给定已排序根着法） */
+    private Move getBestMoveSingle(Board board, Color color, List<Move> rootMoves) {
         Move bestMove = rootMoves.get(0);
         int bestScore = Integer.MIN_VALUE + 1;
 
@@ -170,140 +180,74 @@ public class ChessAI {
             }
         }
 
-        long elapsed = System.currentTimeMillis() - searchStartMs;
-        System.out.println("[AI] d=" + maxDepth + " n=" + nodesSearched
-                + " s=" + bestScore + " t=" + elapsed + "ms -> " + bestMove);
-        
-        lastBestMove = bestMove;
-        lastBestScore = bestScore;
+        finishSearch(bestMove, bestScore);
         return bestMove;
     }
 
-    /** 多线程并行搜索：将根节点着法分组并行评估 */
-    private Move getBestMoveParallel(Board board, Color color, List<Move> rootMoves) {
-        // 根节点缓存
-        if (lastBestMove != null) {
-            for (int i = 0; i < rootMoves.size(); i++) {
-                Move m = rootMoves.get(i);
-                if (m.fromRow == lastBestMove.fromRow && m.fromCol == lastBestMove.fromCol
-                        && m.toRow == lastBestMove.toRow && m.toCol == lastBestMove.toCol) {
-                    rootMoves.remove(i);
-                    rootMoves.add(0, m);
-                    break;
-                }
-            }
-        }
-
-        int threads = Math.min(THREAD_COUNT, 4);
-        ExecutorService executor = Executors.newFixedThreadPool(threads);
-        List<Future<MoveScore>> futures = new ArrayList<>();
-
-        // 将着法分成多组，每组一个线程
-        int groupSize = Math.max(1, (rootMoves.size() + threads - 1) / threads);
-        for (int i = 0; i < threads; i++) {
-            final int start = i * groupSize;
-            final int end = Math.min(start + groupSize, rootMoves.size());
-            if (start >= end) break;
-
-            futures.add(executor.submit(() -> {
-                Board b = board.copy();
-                ChessAI ai = new ChessAI(Difficulty.HARD);
-                ai.searchStartMs = searchStartMs;
-
-                // 创建本地Move列表，引用新board上的piece，避免多线程竞争
-                List<Move> localMoves = new ArrayList<>();
-                for (int j = start; j < end && j < rootMoves.size(); j++) {
-                    Move m = rootMoves.get(j);
-                    Piece p = b.get(m.fromRow, m.fromCol);
-                    if (p != null && p.type == m.piece.type && p.color == m.piece.color) {
-                        localMoves.add(new Move(p, m.toRow, m.toCol));
-                    }
-                }
-
-                Move localBestMove = null;
-                int localBestScore = Integer.MIN_VALUE + 1;
-
-                for (int depth = 3; depth <= maxDepth; depth++) {
-                    if (ai.timeOut()) break;
-                    ai.sortMoves(localMoves, color, 0);
-
-                    int window = depth >= 4 ? 30 : 50;
-                    int alpha = localBestScore == Integer.MIN_VALUE + 1
-                            ? Integer.MIN_VALUE + 1 : Math.max(Integer.MIN_VALUE + 1, localBestScore - window);
-                    int beta = localBestScore == Integer.MIN_VALUE + 1
-                            ? Integer.MAX_VALUE - 1 : Math.min(Integer.MAX_VALUE - 1, localBestScore + window);
-
-                    for (Move move : localMoves) {
-                        if (ai.timeOut()) break;
-                        move.execute(b);
-                        int score = -ai.alphaBeta(b, depth - 1, -beta, -alpha, color.opposite(), 1);
-                        move.undo(b);
-
-                        if (score > localBestScore) {
-                            localBestScore = score;
-                            localBestMove = move;
-                        }
-                    }
-                }
-
-                // 映射回原始Move
-                Move resultMove = null;
-                if (localBestMove != null) {
-                    for (int j = start; j < end && j < rootMoves.size(); j++) {
-                        Move m = rootMoves.get(j);
-                        if (m.fromRow == localBestMove.fromRow && m.fromCol == localBestMove.fromCol
-                                && m.toRow == localBestMove.toRow && m.toCol == localBestMove.toCol) {
-                            resultMove = m;
-                            break;
-                        }
-                    }
-                }
-                return new MoveScore(resultMove, localBestScore);
-            }));
-        }
-
-        // 收集结果
-        Move bestMove = rootMoves.get(0);
-        int bestScore = Integer.MIN_VALUE + 1;
-        for (Future<MoveScore> future : futures) {
-            try {
-                MoveScore ms = future.get();
-                if (ms.move != null && ms.score > bestScore) {
-                    bestScore = ms.score;
-                    bestMove = ms.move;
-                }
-            } catch (Exception e) {
-                e.printStackTrace();
-            }
-        }
-
-        executor.shutdown();
-        try {
-            if (!executor.awaitTermination(60, TimeUnit.SECONDS)) {
-                executor.shutdownNow();
-            }
-        } catch (InterruptedException e) {
-            executor.shutdownNow();
-        }
-
-        long elapsed = System.currentTimeMillis() - searchStartMs;
-        System.out.println("[AI] d=" + maxDepth + " n=" + nodesSearched
-                + " s=" + bestScore + " t=" + elapsed + "ms -> " + bestMove);
-
-        lastBestMove = bestMove;
-        lastBestScore = bestScore;
-        return bestMove;
-    }
-
-    /** 搜索结果包装类 */
-    private static class MoveScore {
-        final Move move;
-        final int score;
-        MoveScore(Move move, int score) {
+    /** 搜索结果（着法 + 分数），供外部并行搜索合并结果使用 */
+    public static final class MoveScore {
+        public final Move move;
+        public final int score;
+        public MoveScore(Move move, int score) {
             this.move = move;
             this.score = score;
         }
     }
+
+    /**
+     * 在给定根着法子集上做单线程迭代加深搜索。
+     * 供桌面端并行搜索把根着法分组后调用。
+     */
+    public MoveScore searchRootSubset(Board board, Color color, List<Move> rootMoves) {
+        Move localBestMove = null;
+        int localBestScore = Integer.MIN_VALUE + 1;
+
+        for (int depth = 3; depth <= maxDepth; depth++) {
+            if (timeOut()) break;
+            sortMoves(rootMoves, color, 0);
+
+            int window = depth >= 4 ? 30 : 50;
+            int alpha = localBestScore == Integer.MIN_VALUE + 1
+                    ? Integer.MIN_VALUE + 1 : Math.max(Integer.MIN_VALUE + 1, localBestScore - window);
+            int beta = localBestScore == Integer.MIN_VALUE + 1
+                    ? Integer.MAX_VALUE - 1 : Math.min(Integer.MAX_VALUE - 1, localBestScore + window);
+
+            for (Move move : rootMoves) {
+                if (timeOut()) break;
+                move.execute(board);
+                int score = -alphaBeta(board, depth - 1, -beta, -alpha, color.opposite(), 1);
+                move.undo(board);
+
+                if (score > localBestScore) {
+                    localBestScore = score;
+                    localBestMove = move;
+                }
+            }
+        }
+        return new MoveScore(localBestMove, localBestScore);
+    }
+
+    /** 与并行搜索的其它实例共享起始时间 */
+    public void setSearchStartMs(long ms) {
+        this.searchStartMs = ms;
+    }
+
+    public long getSearchStartMs() {
+        return searchStartMs;
+    }
+
+    /** 输出并记录本次搜索结果 */
+    public void finishSearch(Move bestMove, int bestScore) {
+        long elapsed = System.currentTimeMillis() - searchStartMs;
+        System.out.println("[AI] d=" + maxDepth + " n=" + nodesSearched
+                + " s=" + bestScore + " t=" + elapsed + "ms -> " + bestMove);
+
+        lastBestMove = bestMove;
+        lastBestScore = bestScore;
+    }
+
+    public Difficulty getDifficulty() { return difficulty; }
+    public int getMaxDepth()          { return maxDepth; }
 
     private boolean timeOut() {
         return System.currentTimeMillis() - searchStartMs > SOFT_TIME_LIMIT_MS;
