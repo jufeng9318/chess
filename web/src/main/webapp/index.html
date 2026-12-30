@@ -2,31 +2,53 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
-  <title>中国象棋 · TeaVM core 加载测试</title>
-  <style>
-    body { background: #1b1b1f; color: #eee; font-family: system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; padding: 16px; }
-    pre { white-space: pre-wrap; word-break: break-all; font-size: 13px; line-height: 1.5; }
-  </style>
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+  <meta name="theme-color" content="#8B4513">
+  <meta name="description" content="跨平台中国象棋人机对弈">
+  <title>中国象棋</title>
+  <link rel="manifest" href="manifest.json">
+  <link rel="icon" type="image/png" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
-  <h3>中国象棋 · TeaVM core 加载测试</h3>
-  <pre id="out">加载中...</pre>
+  <div id="app">
+    <header class="toolbar">
+      <div class="toolbar-row">
+        <label class="field">难度
+          <select id="difficulty" aria-label="难度">
+            <option value="0">简单</option>
+            <option value="1" selected>普通</option>
+            <option value="2">困难</option>
+          </select>
+        </label>
+        <button id="new-game" type="button">新游戏</button>
+        <button id="undo" type="button">悔棋</button>
+        <button id="resign" type="button">认输</button>
+        <button id="draw" type="button">和棋</button>
+        <button id="sound-toggle" type="button">音效: 开</button>
+      </div>
+      <div class="status-row">
+        <span class="side-badge">执红先行</span>
+        <span id="status">红方回合</span>
+      </div>
+    </header>
+
+    <main class="board-wrap">
+      <canvas id="board" class="board-canvas" width="560" height="620" aria-label="中国象棋棋盘"></canvas>
+      <div id="overlay" class="overlay hidden">
+        <div class="overlay-card">
+          <div id="overlay-message"></div>
+          <button id="play-again" type="button">再来一局</button>
+        </div>
+      </div>
+    </main>
+
+    <footer class="hint">点击棋子选中，再点击落点走子</footer>
+  </div>
+
   <script src="js/gen/core.js"></script>
-  <script>
-    (function () {
-      var out = [];
-      try {
-        out.push("version = " + chessVersion());
-        out.push("newGame = " + chessNewGame(1));
-        out.push("select = " + chessClickCell(7, 1));
-        out.push("move = " + chessClickCell(7, 4));
-        out.push("applyAi = " + chessApplyAiMove(0, 7, 2, 6));
-        out.push("undo = " + chessUndo());
-      } catch (e) {
-        out.push("ERROR: " + (e && e.stack || e));
-      }
-      document.getElementById("out").textContent = out.join("\n\n");
-    })();
-  </script>
+  <script src="js/board.js"></script>
+  <script src="js/app.js"></script>
 </body>
 </html>

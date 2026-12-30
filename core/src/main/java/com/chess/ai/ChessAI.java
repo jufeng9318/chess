@@ -319,10 +319,8 @@ public class ChessAI {
 
         List<Move> moves = MoveValidator.getAllLegalMoves(board, color);
         if (moves.isEmpty()) {
-            if (MoveValidator.isCheck(board, color)) {
-                return -(90000 + ply * 50);
-            }
-            return 0;
+            // 将死与困毙均判当前走子方负
+            return -(90000 + ply * 50);
         }
 
         // Quiescence 搜索

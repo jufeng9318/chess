@@ -1,12 +1,16 @@
 package com.chess.web;
 
+import com.chess.ai.ChessAI;
 import com.chess.ai.Difficulty;
 import com.chess.game.AiRunner;
 import com.chess.game.GameListener;
 import com.chess.game.GameSession;
+import com.chess.game.GameState;
 import com.chess.model.Board;
 import com.chess.model.Color;
+import com.chess.model.FenCodec;
 import com.chess.model.Move;
+import com.chess.model.MoveValidator;
 import com.chess.model.Piece;
 import org.teavm.jso.JSExport;
 
@@ -22,6 +26,7 @@ public class ChessWebBridge {
     private static String lastStatus = "红方回合";
     private static String lastGameOver = "";
     private static PendingAiRunner aiRunner;
+    private static int aiRequestSeq = 0;
 
     /** TeaVM 入口：脚本加载时执行 */
     public static void main(String[] args) {
@@ -79,9 +84,11 @@ public class ChessWebBridge {
         return stateJson();
     }
 
+    /** 兼容旧接口：直接应用一步 AI 着法 */
     @JSExport
     public static String chessApplyAiMove(int fromRow, int fromCol, int toRow, int toCol) {
         if (session == null) return "{}";
+        if (aiRunner != null) aiRunner.clearPending();
         session.applyAiMove(fromRow, fromCol, toRow, toCol);
         return stateJson();
     }
@@ -94,9 +101,76 @@ public class ChessWebBridge {
     }
 
     @JSExport
+    public static String chessResign() {
+        if (session == null) return "{}";
+        session.resign();
+        return stateJson();
+    }
+
+    @JSExport
+    public static String chessAgreeDraw() {
+        if (session == null) return "{}";
+        session.agreeDraw();
+        return stateJson();
+    }
+
+    @JSExport
     public static String chessGetState() {
         if (session == null) chessNewGame(1);
         return stateJson();
+    }
+
+    /**
+     * 取出待派发给 Web Worker 的 AI 请求；无请求或已派发时返回空串。
+     */
+    @JSExport
+    public static String chessPendingAiRequest() {
+        if (session == null || aiRunner == null) return "";
+        if (session.getState() != GameState.AI_THINKING) return "";
+        if (!aiRunner.hasPending() || aiRunner.dispatched) return "";
+
+        aiRunner.dispatched = true;
+        StringBuilder sb = new StringBuilder();
+        sb.append("{\"requestId\":").append(aiRunner.requestId);
+        sb.append(",\"fen\":\"").append(escape(FenCodec.format(aiRunner.boardCopy, aiRunner.color))).append('"');
+        sb.append(",\"color\":\"").append(aiRunner.color.name()).append('"');
+        sb.append(",\"difficulty\":").append(aiRunner.difficulty.ordinal()).append('}');
+        return sb.toString();
+    }
+
+    /**
+     * 应用 Worker 返回的 AI 着法；requestId 不匹配或状态不符时忽略。
+     */
+    @JSExport
+    public static String chessApplyAiResult(int requestId, int fromRow, int fromCol, int toRow, int toCol) {
+        if (session == null || aiRunner == null) return "{}";
+        if (session.getState() != GameState.AI_THINKING) return stateJson();
+        if (!aiRunner.hasPending() || aiRunner.requestId != requestId) return stateJson();
+
+        Piece piece = aiRunner.boardCopy.get(fromRow, fromCol);
+        Move move = piece != null ? new Move(piece, toRow, toCol) : null;
+        aiRunner.deliver(move);
+        return stateJson();
+    }
+
+    /**
+     * Worker 专用：解析 FEN 并调用单线程 ChessAI，返回着法 JSON 或 "{}"。
+     */
+    @JSExport
+    public static String chessFindBestMove(String fen, int colorIndex, int difficultyIndex) {
+        try {
+            Board board = FenCodec.parse(fen);
+            Color color = colorIndex == 0 ? Color.RED : Color.BLACK;
+            Difficulty d = toDifficulty(difficultyIndex);
+            Move move = new ChessAI(d).getBestMove(board, color);
+            if (move == null) return "{}";
+            return "{\"fromRow\":" + move.fromRow
+                    + ",\"fromCol\":" + move.fromCol
+                    + ",\"toRow\":" + move.toRow
+                    + ",\"toCol\":" + move.toCol + "}";
+        } catch (Exception e) {
+            return "{}";
+        }
     }
 
     private static Difficulty toDifficulty(int idx) {
@@ -112,14 +186,30 @@ public class ChessWebBridge {
 
     private static String stateJson() {
         if (session == null) return "{}";
+        Board board = session.getBoard();
         StringBuilder sb = new StringBuilder();
         sb.append("{\"state\":\"").append(session.getState().name()).append('"');
         sb.append(",\"turn\":\"").append(session.getCurrentTurn().name()).append('"');
+        sb.append(",\"playerColor\":\"").append(session.getPlayerColor().name()).append('"');
         sb.append(",\"status\":\"").append(escape(lastStatus)).append('"');
         sb.append(",\"gameOver\":\"").append(escape(lastGameOver)).append('"');
         sb.append(",\"difficulty\":\"").append(session.getDifficulty().name()).append('"');
         sb.append(",\"canUndo\":").append(session.canUndo());
         sb.append(",\"aiPending\":").append(aiRunner != null && aiRunner.hasPending());
+        sb.append(",\"inCheck\":").append(session.getState() != GameState.GAME_OVER
+                && MoveValidator.isCheck(board, session.getCurrentTurn()));
+        sb.append(",\"fen\":\"").append(escape(FenCodec.format(board, session.getCurrentTurn()))).append('"');
+
+        Move last = session.getLastMove();
+        sb.append(",\"lastMove\":");
+        if (last == null) {
+            sb.append("null");
+        } else {
+            sb.append("{\"fromRow\":").append(last.fromRow)
+                    .append(",\"fromCol\":").append(last.fromCol)
+                    .append(",\"toRow\":").append(last.toRow)
+                    .append(",\"toCol\":").append(last.toCol).append('}');
+        }
 
         Piece sel = session.getSelectedPiece();
         sb.append(",\"selected\":");
@@ -141,7 +231,6 @@ public class ChessWebBridge {
         }
 
         sb.append("],\"pieces\":[");
-        Board board = session.getBoard();
         boolean first = true;
         for (int r = 0; r < Board.ROWS; r++) {
             for (int c = 0; c < Board.COLS; c++) {
@@ -165,22 +254,47 @@ public class ChessWebBridge {
         return s.replace("\\", "\\\\").replace("\"", "\\\"");
     }
 
-    /** 第 3 步占位：记录待回调，第 5 步替换为 Web Worker 调度 */
+    /** 记录待派发/待回调的 AI 请求，由 Worker 结果触发回调 */
     private static class PendingAiRunner implements AiRunner {
         private MoveCallback pending;
+        private Board boardCopy;
+        private Color color;
+        private Difficulty difficulty;
+        private int requestId;
+        private boolean dispatched;
 
         @Override
         public void requestMove(Board boardCopy, Color color, Difficulty d, MoveCallback callback) {
-            pending = callback;
+            this.pending = callback;
+            this.boardCopy = boardCopy;
+            this.color = color;
+            this.difficulty = d;
+            this.requestId = ++aiRequestSeq;
+            this.dispatched = false;
         }
 
         @Override
         public void cancel() {
             pending = null;
+            boardCopy = null;
+            dispatched = false;
         }
 
         boolean hasPending() {
             return pending != null;
+        }
+
+        void clearPending() {
+            pending = null;
+            dispatched = false;
+        }
+
+        void deliver(Move move) {
+            MoveCallback cb = pending;
+            pending = null;
+            boardCopy = null;
+            dispatched = false;
+            if (cb != null) cb.onMove(move);
         }
     }
 }

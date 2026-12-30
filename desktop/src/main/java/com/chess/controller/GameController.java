@@ -50,6 +50,14 @@ public class GameController implements GameListener {
         session.undoMove();
     }
 
+    public void resign() {
+        session.resign();
+    }
+
+    public void agreeDraw() {
+        session.agreeDraw();
+    }
+
     public boolean canUndo() {
         return session.canUndo();
     }

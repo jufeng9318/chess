@@ -233,6 +233,9 @@ public class MoveValidator {
         }
         if (king == null) return true; // 将帅被吃了
 
+        // 将帅对面视为被将军
+        if (isKingsFacing(board)) return true;
+
         Color enemy = (color == Color.RED) ? Color.BLACK : Color.RED;
         for (Piece p : board.getAllPieces(enemy)) {
             List<Move> moves = getLegalMoves(board, p);

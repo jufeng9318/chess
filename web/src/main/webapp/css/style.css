@@ -1,0 +1,198 @@
+@font-face {
+  font-family: 'XiangqiKai';
+  src: url('../fonts/xiangqi-kai.woff2') format('woff2');
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'XiangqiFang';
+  src: url('../fonts/xiangqi-fang.woff2') format('woff2');
+  font-display: swap;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html, body {
+  margin: 0;
+  padding: 0;
+  min-height: 100%;
+}
+
+body {
+  background: #2b2118;
+  color: #3b2a1a;
+  font-family: system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+  -webkit-tap-highlight-color: transparent;
+}
+
+#app {
+  width: min(100%, 560px);
+  margin: 0 auto;
+  padding: 10px 0 18px;
+}
+
+.toolbar {
+  background: #F5DEB3;
+  border: 1px solid #8B4513;
+  border-radius: 8px;
+  padding: 8px 10px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+}
+
+.toolbar-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.field {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #5C3A1E;
+}
+
+select, button {
+  font-family: inherit;
+  font-size: 13px;
+  border-radius: 6px;
+  border: 1px solid #8B4513;
+  padding: 5px 10px;
+  background: #FFF8E7;
+  color: #4a2c12;
+  cursor: pointer;
+}
+
+button {
+  min-width: 58px;
+  transition: background 0.15s, transform 0.05s;
+}
+
+button:hover:not(:disabled) {
+  background: #FFEBC2;
+}
+
+button:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+select {
+  padding-right: 4px;
+}
+
+.status-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px dashed rgba(139, 69, 19, 0.35);
+}
+
+.side-badge {
+  font-family: "XiangqiKai", KaiTi, STKaiti, serif;
+  font-weight: 700;
+  color: #8B0000;
+  font-size: 15px;
+}
+
+#status {
+  font-style: italic;
+  font-size: 13px;
+  color: #5C3A1E;
+}
+
+.board-wrap {
+  position: relative;
+  width: 100%;
+  margin-top: 10px;
+  border-radius: 8px;
+  overflow: hidden;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+}
+
+.board-canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(20, 12, 4, 0.55);
+  padding: 16px;
+}
+
+.overlay.hidden {
+  display: none;
+}
+
+.overlay-card {
+  background: #FFF8E7;
+  border: 2px solid #8B4513;
+  border-radius: 12px;
+  padding: 22px 26px;
+  text-align: center;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+  max-width: 90%;
+}
+
+#overlay-message {
+  font-family: "XiangqiKai", KaiTi, STKaiti, serif;
+  font-size: 22px;
+  font-weight: 700;
+  color: #8B0000;
+  margin-bottom: 16px;
+}
+
+#play-again {
+  min-width: 110px;
+  font-size: 15px;
+  padding: 8px 16px;
+  background: #C4954A;
+  color: #FFF5E0;
+  border-color: #8B4513;
+}
+
+#play-again:hover {
+  background: #b3833a;
+}
+
+.hint {
+  margin-top: 8px;
+  text-align: center;
+  font-size: 12px;
+  color: rgba(245, 222, 179, 0.65);
+}
+
+@media (max-width: 420px) {
+  .toolbar-row {
+    gap: 4px;
+  }
+
+  select, button {
+    font-size: 12px;
+    padding: 4px 7px;
+  }
+
+  button {
+    min-width: 48px;
+  }
+}

@@ -9,12 +9,16 @@
 ## 功能特性
 
 - **完整规则实现**：将帅出行、仕士拱卫、相象巡河、马走日、车走直线、炮翻山、兵卒渡河
-- **将帅对面检测**：自动识别并禁止形成将帅直接对脸
+- **将帅对面检测**：将帅同列且中间无子视为被将军，自动禁止形成将帅直接对脸
+- **困毙判负**：无合法着法且未被将军（困毙）同样判负，不再误判为和棋
+- **和棋与限着裁决**：三次重复局面判和、60 回合（120 半回合）自然限着判和、单方连续长将判负
 - **AI 对弈**：Alpha-Beta 剪枝搜索 + PVS + LMR + 置换表 + Killer Move + History Heuristic + 静态搜索，支持三个难度等级
 - **外部引擎支持**：可通过 UCCI 协议接入 ElephantEye 等外部象棋引擎
-- **游戏控制**：选子高亮、落点提示、吃子反馈、和棋/认输判定、新游戏/难度切换
+- **游戏控制**：选子高亮、落点提示、吃子反馈、认输/和棋、新游戏/难度切换、悔棋
 - **中文棋子显示**：红方楷体 / 黑方仿宋，符合传统象棋视觉规范
+- **Web 端**：Canvas 响应式棋盘、鼠标/触摸交互、Web Worker AI、音效与设置持久化、PWA 离线可用
 - **CLI 测试工具**：提供命令行接口，支持 FEN 局面解析与引擎基准测试
+- **单元测试**：JUnit 5 覆盖棋子走法、将军/将帅对面、困毙、重复/限着/长将、认输/和棋与初始局面 perft
 
 ## 快速开始
 
@@ -29,6 +33,9 @@
 # 编译全部模块
 mvn compile
 
+# 运行单元测试（core 模块）
+mvn test
+
 # 构建全部模块（含 TeaVM 把 core 编译为 web/target/generated-webapp/js/gen/core.js）
 mvn package
 
@@ -39,6 +46,23 @@ mvn -pl desktop javafx:run
 # 运行引擎 CLI 工具
 mvn -pl cli exec:java
 ```
+
+### Web 端构建与本地预览
+
+```bash
+# 重新生成 Web 端棋子子集字体（可选，依赖 fonttools + brotli）
+./web/scripts/subset-fonts.sh
+
+# 构建全部模块（TeaVM 会把 core 编译为 web/target/generated-webapp/js/gen/core.js）
+mvn clean package
+
+# 本地预览（Worker / Service Worker 需通过 http 访问，不能直接用 file://）
+cd web/target/generated-webapp
+python3 -m http.server 8765
+# 浏览器打开 http://127.0.0.1:8765/
+```
+
+Web 端支持响应式棋盘、鼠标/触摸操作、Web Worker AI、认输/和棋、音效开关与设置持久化，并通过 `manifest.json` + `sw.js` 支持离线打开。
 
 > Windows 下需指定 JDK 17 路径：
 > ```bash
@@ -89,10 +113,27 @@ chinese-chess/
 ├── cli/src/main/java/com/chess/ai/
 │   └── EngineCLI.java               # 引擎 CLI 测试工具
 └── web/                             # Web 端（TeaVM 编译 core）
+    ├── scripts/subset-fonts.sh      # 棋子字体子集化脚本
     ├── src/main/java/com/chess/web/
-    │   └── ChessWebBridge.java      # @JSExport 桥接（newGame/clickCell/undo/...）
-    └── src/main/webapp/             # 静态页面，js/gen/core.js 为构建产物
+    │   └── ChessWebBridge.java      # @JSExport 桥接（状态 JSON / Worker 协议 / 认输和棋）
+    └── src/main/webapp/             # 正式页面
+        ├── index.html
+        ├── css/style.css
+        ├── js/{board.js,app.js,ai-worker.js}
+        ├── js/gen/core.js           # TeaVM 构建产物
+        ├── fonts/                   # 子集化 woff2 字体
+        ├── icons/                   # PWA 图标
+        ├── manifest.json
+        └── sw.js                    # Service Worker（离线缓存）
 ```
+
+## 规则说明
+
+- **将帅对面**：将帅同列且中间无棋子时视为双方均被将军，任何导致己方将帅对面的着法都不合法。
+- **困毙判负**：一方无合法着法时，无论是否被将军均判负（将死与困毙均为当前走子方获胜）。
+- **三次重复**：同一局面（棋子布局 + 轮走方）第三次出现时判和；若重复区间内某方每一步都将军，则判该方长将负。
+- **自然限着**：连续 60 回合（120 个半回合）无吃子且无兵卒前进时判和。
+- **认输与和棋**：玩家可在自己回合点击工具栏“认输”或“和棋”结束对局。
 
 ## AI 算法
 

@@ -15,5 +15,10 @@
 
     <dependencies>
         <!-- 纯 Java 核心：规则、着法生成、评估与 AI，不依赖 JavaFX / 进程 / 文件 IO -->
+        <dependency>
+            <groupId>org.junit.jupiter</groupId>
+            <artifactId>junit-jupiter</artifactId>
+            <scope>test</scope>
+        </dependency>
     </dependencies>
 </project>

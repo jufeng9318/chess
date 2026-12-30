@@ -61,6 +61,30 @@ public class GameView {
             controller.undoMove();
         });
 
+        Button resignBtn = new Button("认输");
+        resignBtn.setMinWidth(68);
+        resignBtn.setOnAction(e -> {
+            Alert confirm = new Alert(Alert.AlertType.CONFIRMATION,
+                    "确定认输吗？", ButtonType.YES, ButtonType.NO);
+            confirm.setTitle("认输");
+            confirm.setHeaderText(null);
+            confirm.showAndWait().ifPresent(type -> {
+                if (type == ButtonType.YES) controller.resign();
+            });
+        });
+
+        Button drawBtn = new Button("和棋");
+        drawBtn.setMinWidth(68);
+        drawBtn.setOnAction(e -> {
+            Alert confirm = new Alert(Alert.AlertType.CONFIRMATION,
+                    "确定和棋吗？", ButtonType.YES, ButtonType.NO);
+            confirm.setTitle("和棋");
+            confirm.setHeaderText(null);
+            confirm.showAndWait().ifPresent(type -> {
+                if (type == ButtonType.YES) controller.agreeDraw();
+            });
+        });
+
         Label turnLabel = new Label("执红先行");
         turnLabel.setFont(Font.font("KaiTi", FontWeight.BOLD, 15));
         turnLabel.setTextFill(Color.web("#8B0000"));
@@ -74,19 +98,27 @@ public class GameView {
             javafx.application.Platform.runLater(() -> statusLabel.setText(status));
         });
 
-        HBox toolbar = new HBox(18);
-        toolbar.setPadding(new Insets(10, 20, 10, 20));
-        toolbar.setAlignment(Pos.CENTER_LEFT);
-        toolbar.getChildren().addAll(
+        HBox actionRow = new HBox(8);
+        actionRow.setAlignment(Pos.CENTER_LEFT);
+        actionRow.getChildren().addAll(
             new Label("难度:"),
             difficultyBox,
             newGameBtn,
             undoBtn,
-            new Separator(),
+            resignBtn,
+            drawBtn
+        );
+
+        HBox statusRow = new HBox(10);
+        statusRow.setAlignment(Pos.CENTER_LEFT);
+        statusRow.getChildren().addAll(
             turnLabel,
             new Separator(),
             statusLabel
         );
+
+        VBox toolbar = new VBox(6, actionRow, statusRow);
+        toolbar.setPadding(new Insets(8, 16, 8, 16));
         toolbar.setStyle(
             "-fx-background-color: #F5DEB3;" +
             "-fx-border-color: #8B4513;" +
