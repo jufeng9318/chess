@@ -5,6 +5,7 @@
 ![Java](https://img.shields.io/badge/Java-17+-blue)
 ![JavaFX](https://img.shields.io/badge/JavaFX-21-blue)
 ![Maven](https://img.shields.io/badge/Maven-3.8+-orange)
+![CI](https://github.com/jufeng9318/chess/actions/workflows/ci.yml/badge.svg)
 
 ## 功能特性
 
@@ -12,7 +13,7 @@
 - **将帅对面检测**：将帅同列且中间无子视为被将军，自动禁止形成将帅直接对脸
 - **困毙判负**：无合法着法且未被将军（困毙）同样判负，不再误判为和棋
 - **和棋与限着裁决**：三次重复局面判和、60 回合（120 半回合）自然限着判和、单方连续长将判负
-- **AI 对弈**：Alpha-Beta 剪枝搜索 + PVS + LMR + 置换表 + Killer Move + History Heuristic + 静态搜索，支持三个难度等级
+- **AI 对弈**：Alpha-Beta 剪枝搜索 + PVS + LMR + 置换表 + Killer Move + History Heuristic + 静态搜索 + 开局库，支持三个难度等级；桌面端 HARD 支持多线程并行根搜索
 - **外部引擎支持**：可通过 UCCI 协议接入 ElephantEye 等外部象棋引擎
 - **游戏控制**：选子高亮、落点提示、吃子反馈、认输/和棋、新游戏/难度切换、悔棋
 - **中文棋子显示**：红方楷体 / 黑方仿宋，符合传统象棋视觉规范
@@ -35,11 +36,11 @@
 # 编译全部模块
 mvn compile
 
-# 运行单元测试（core 模块）
+# 运行全部模块单元测试
 mvn test
 
-# 构建全部模块（含 TeaVM 把 core 编译为 web/target/generated-webapp/js/gen/core.js）
-mvn package
+# 构建全部模块并运行测试（含 TeaVM 把 core 编译为 web/target/generated-webapp/js/gen/core.js）
+mvn clean package
 
 # 安装 core 并启动桌面端
 mvn -pl desktop -am install -DskipTests
@@ -48,6 +49,8 @@ mvn -pl desktop javafx:run
 # 运行引擎 CLI 工具
 mvn -pl cli exec:java
 ```
+
+> 提交前请确保 `mvn -B clean package` 通过；GitHub Actions 会在 push / pull request 时执行同一命令并校验 `web/target/generated-webapp/js/gen/core.js` 生成成功。
 
 ### Web 端构建与本地预览
 
@@ -93,11 +96,19 @@ chinese-chess/
 │   │   ├── Chariot.java             # 车
 │   │   ├── Cannon.java              # 炮/砲（含翻山吃子）
 │   │   └── Pawn.java                # 兵/卒（含过河横向移动）
+│   ├── game/
+│   │   ├── GameSession.java         # 无 UI 对局状态机（回合/将军/重复/限着/认输和棋）
+│   │   ├── GameRecord.java          # 棋谱数据结构与序列化
+│   │   ├── ChineseNotation.java     # 中文记谱转换
+│   │   ├── PositionKey.java         # 局面键（重复/长将判定）
+│   │   └── ...                      # MoveRecord / PlyAnalysis / AiRunner / GameListener
 │   └── ai/
 │       ├── ChessAI.java             # Alpha-Beta 搜索 + PVS + LMR + 置换表 + 静态搜索
 │       ├── Evaluator.java           # 局面评估（子力值 + PST + 王安全）
 │       ├── OpeningBook.java         # 开局库
 │       ├── EndgameTable.java        # 残局表
+│       ├── PositionAnalyzer.java    # 单步局面分析
+│       ├── RecordAnalysis.java      # 棋谱逐步分析
 │       ├── ChessEngine.java         # 引擎接口
 │       ├── OurEngine.java           # 自有引擎包装
 │       └── Difficulty.java          # 难度枚举（EASY/MEDIUM/HARD）
@@ -108,16 +119,25 @@ chinese-chess/
 │   │   │   ├── BoardCanvas.java     # JavaFX Canvas 绘制棋盘与棋子
 │   │   │   └── GameView.java        # 游戏主窗口与工具栏
 │   │   ├── controller/
-│   │   │   └── GameController.java  # 状态机（玩家回合 → AI 思考 → 玩家回合）
+│   │   │   ├── GameController.java  # 状态机（玩家回合 → AI 思考 → 玩家回合）
+│   │   │   └── FxAiRunner.java      # 后台 AI 搜索与 JavaFX 回调
+│   │   ├── analysis/
+│   │   │   └── RecordAnalyzer.java  # 复盘分析（后台执行、可取消）
+│   │   ├── store/
+│   │   │   └── RecordStore.java     # 本地棋谱/最近对局存取（~/.xiangqi）
 │   │   └── engine/
+│   │       ├── ParallelChessAI.java # HARD 多线程并行根搜索
+│   │       ├── ParallelOurEngine.java
+│   │       ├── ExternalOrInternalEngine.java # 外部引擎失败回退
+│   │       ├── EngineSettings.java  # 外部引擎配置
 │   │       └── ElephantEyeEngine.java # 外部 UCCI 引擎适配器（可选）
 │   └── resources/fonts/             # 楷体 / 仿宋字体
 ├── cli/src/main/java/com/chess/ai/
-│   └── EngineCLI.java               # 引擎 CLI 测试工具
+│   └── EngineCLI.java               # 引擎 CLI 测试工具（ucci/setboard/setside/go/bench/quit）
 └── web/                             # Web 端（TeaVM 编译 core）
     ├── scripts/subset-fonts.sh      # 棋子字体子集化脚本
     ├── src/main/java/com/chess/web/
-    │   └── ChessWebBridge.java      # @JSExport 桥接（状态 JSON / Worker 协议 / 认输和棋）
+    │   └── ChessWebBridge.java      # @JSExport 桥接（状态 JSON / Worker 协议 / 棋谱 / 分析）
     └── src/main/webapp/             # 正式页面
         ├── index.html
         ├── css/style.css
@@ -155,9 +175,10 @@ chinese-chess/
 | 着法排序 | MVV-LVA（吃子着法优先）+ Killer Move + History Heuristic |
 | 动态搜索 | 深度 ≥4 时限制搜索宽度；静态搜索（Quiescence Search）解决地平线效应 |
 | 期望窗口 | Aspiration Window，以上一层分数为中心开窗口加速搜索 |
-| 时间控制 | 6 秒上限 |
+| 时间控制 | 软时限 6 秒（停止加深）/ 硬时限 8 秒（中止搜索） |
 | 评估函数 | 子力价值 + 位置加成表（PST）+ 王安全 + 过河兵增值 |
-| 难度控制 | EASY=4层 / MEDIUM=6层 / HARD=8层 |
+| 难度控制 | EASY=4层 / MEDIUM=6层 / HARD=10层（桌面端 HARD 多线程并行） |
+| 开局库 | 内置常见开局着法，命中时直接返回并记录日志 |
 
 ### 子力价值
 
@@ -185,9 +206,28 @@ chinese-chess/
 | 炮砲 | 砲 | 炮 |
 | 兵卒 | 兵 | 卒 |
 
+## 已知限制
+
+- 外部 UCCI 引擎需用户自备可执行文件（如 Pikafish / ElephantEye）并在桌面端“引擎设置”中配置路径；未配置时自动使用内置引擎。
+- 内置 AI 为纯 Java 搜索：Web 端在 Web Worker 中单线程运行，HARD 难度单步思考可能耗时数秒；桌面端 HARD 使用多线程并行根搜索。
+- 尚未内置残局库/云端棋谱；开局库覆盖常见开局，非开局阶段由搜索计算。
+- Web 端需通过 HTTP(S) 访问（不能直接 `file://`），以便启用 Web Worker、Service Worker 与 PWA 离线缓存。
+- 桌面端依赖 JavaFX 21，需要 JDK 17+；Windows 下需手动指定 JDK 17 路径。
+
+## 贡献与提交规范
+
+- 提交信息遵循 [Conventional Commits](https://www.conventionalcommits.org/)：`<type>(<scope>): <摘要>`，常用 type 为 `feat`、`fix`、`chore`、`docs`、`test`、`refactor`，例如 `fix(ai): 修复 killer 着法比较`、`docs: 同步 README 与 CLAUDE`。
+- 功能开发建议使用 `trae/agent-*` 分支，完成后合并到 `master` 并推送；每次开始工作前先 `git log` 确认包含最新提交。
+- 提交前运行 `mvn -B clean package` 并确认 `web/target/generated-webapp/js/gen/core.js` 已生成；CI 会执行相同检查。
+- 不要提交构建产物、日志、`.uploads/` 下的截图或临时二进制文件（已在 `.gitignore` 中忽略）。
+- OpenSpec 变更完成后：勾选 `tasks.md`、将变更目录移入 `openspec/changes/archive/`、合并 delta specs 到 `openspec/specs/`，并同步更新 README / CLAUDE。
+
 ## 技术栈
 
 - **Java 17** — 编程语言
 - **JavaFX 21** — UI 框架
 - **Maven** — 构建工具
 - **Alpha-Beta 剪枝 + PVS + LMR** — AI 搜索算法
+- **TeaVM 0.17** — 将 core 编译为 Web 端 JavaScript
+- **JUnit 5** — 单元测试
+- **GitHub Actions** — CI（构建、测试、校验 Web 产物）
