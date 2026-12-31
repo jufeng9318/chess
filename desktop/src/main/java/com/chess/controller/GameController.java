@@ -5,6 +5,7 @@ import com.chess.game.GameListener;
 import com.chess.game.GameRecord;
 import com.chess.game.GameSession;
 import com.chess.game.GameState;
+import com.chess.game.puzzle.Puzzle;
 import com.chess.model.Board;
 import com.chess.model.Color;
 import com.chess.model.FenCodec;
@@ -33,6 +34,7 @@ public class GameController implements GameListener {
     private StatusListener statusListener;
     private Runnable boardChangeListener;
     private Consumer<String> gameOverListener;
+    private boolean customGameOver = false;
 
     public GameController(BoardCanvas canvas, Difficulty difficulty) {
         this.canvas = canvas;
@@ -54,6 +56,11 @@ public class GameController implements GameListener {
         this.gameOverListener = listener;
     }
 
+    /** 由界面自行处理终局提示时设为 true，跳过默认弹窗 */
+    public void setCustomGameOver(boolean custom) {
+        this.customGameOver = custom;
+    }
+
     public GameSession getSession() {
         return session;
     }
@@ -64,6 +71,12 @@ public class GameController implements GameListener {
 
     public void restart(Difficulty difficulty) {
         session.restart(difficulty);
+    }
+
+    /** 开始残局关卡：加载 FEN、执方、步数上限与解法 */
+    public void startPuzzle(Puzzle puzzle) {
+        session.startFrom(puzzle.fen, puzzle.player, Difficulty.MEDIUM, puzzle.moveLimit);
+        session.setPuzzleSolution(puzzle.solution);
     }
 
     public void undoMove() {
@@ -140,9 +153,11 @@ public class GameController implements GameListener {
     @Override
     public void onGameOver(String message) {
         Platform.runLater(() -> {
-            Alert alert = new Alert(Alert.AlertType.INFORMATION, message);
-            alert.setTitle("游戏结束");
-            alert.showAndWait();
+            if (!customGameOver) {
+                Alert alert = new Alert(Alert.AlertType.INFORMATION, message);
+                alert.setTitle("游戏结束");
+                alert.showAndWait();
+            }
             if (boardChangeListener != null) boardChangeListener.run();
             if (gameOverListener != null) gameOverListener.accept(message);
         });

@@ -71,6 +71,12 @@
                                 <resource>
                                     <directory>src/main/webapp</directory>
                                 </resource>
+                                <resource>
+                                    <directory>${project.basedir}/../core/src/main/resources</directory>
+                                    <includes>
+                                        <include>puzzles/**</include>
+                                    </includes>
+                                </resource>
                             </resources>
                         </configuration>
                     </execution>

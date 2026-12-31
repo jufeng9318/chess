@@ -10,6 +10,9 @@ import com.chess.game.GameSession;
 import com.chess.game.GameState;
 import com.chess.game.MoveRecord;
 import com.chess.game.PlyAnalysis;
+import com.chess.game.PuzzleHint;
+import com.chess.game.puzzle.Puzzle;
+import com.chess.game.puzzle.PuzzleLibrary;
 import com.chess.model.Board;
 import com.chess.model.Color;
 import com.chess.model.FenCodec;
@@ -31,6 +34,8 @@ public class ChessWebBridge {
     private static String lastGameOver = "";
     private static PendingAiRunner aiRunner;
     private static int aiRequestSeq = 0;
+    private static PuzzleLibrary puzzleLibrary;
+    private static Puzzle activePuzzle;
 
     /** TeaVM 入口：脚本加载时执行 */
     public static void main(String[] args) {
@@ -45,6 +50,7 @@ public class ChessWebBridge {
     @JSExport
     public static String chessNewGame(int difficultyIndex) {
         difficulty = toDifficulty(difficultyIndex);
+        activePuzzle = null;
         aiRunner = new PendingAiRunner();
         lastStatus = "红方回合";
         lastGameOver = "";
@@ -75,6 +81,7 @@ public class ChessWebBridge {
     public static String chessRestart(int difficultyIndex) {
         if (session == null) return chessNewGame(difficultyIndex);
         difficulty = toDifficulty(difficultyIndex);
+        activePuzzle = null;
         lastStatus = "红方回合";
         lastGameOver = "";
         session.restart(difficulty);
@@ -191,6 +198,7 @@ public class ChessWebBridge {
         try {
             GameRecord record = GameRecord.fromJson(json);
             session.loadRecord(record);
+            activePuzzle = null;
             return stateJson();
         } catch (Exception e) {
             return errorJson(e.getMessage());
@@ -202,6 +210,7 @@ public class ChessWebBridge {
         ensureSession();
         try {
             session.loadPosition(fen);
+            activePuzzle = null;
             return stateJson();
         } catch (Exception e) {
             return errorJson(e.getMessage());
@@ -216,6 +225,71 @@ public class ChessWebBridge {
 
     private static void ensureSession() {
         if (session == null) chessNewGame(1);
+    }
+
+    // === 残局闯关 ===
+
+    /** 解析关卡库文本并返回关卡列表 JSON */
+    @JSExport
+    public static String chessLoadPuzzles(String text) {
+        try {
+            puzzleLibrary = PuzzleLibrary.fromText(text);
+            StringBuilder sb = new StringBuilder();
+            sb.append("{\"count\":").append(puzzleLibrary.size()).append(",\"puzzles\":[");
+            boolean first = true;
+            for (Puzzle p : puzzleLibrary.getAll()) {
+                if (!first) sb.append(',');
+                first = false;
+                sb.append("{\"id\":\"").append(escape(p.id)).append('"')
+                        .append(",\"title\":\"").append(escape(p.title)).append('"')
+                        .append(",\"source\":\"").append(escape(p.source)).append('"')
+                        .append(",\"player\":\"").append(p.player.name()).append('"')
+                        .append(",\"moveLimit\":").append(p.moveLimit)
+                        .append(",\"hint\":\"").append(escape(p.hint)).append('"')
+                        .append(",\"difficulty\":\"").append(p.difficulty.name()).append('"')
+                        .append(",\"moves\":").append(p.solution.size()).append('}');
+            }
+            sb.append("]}");
+            return sb.toString();
+        } catch (Exception e) {
+            return errorJson(e.getMessage());
+        }
+    }
+
+    /** 开始指定 id 的残局关卡 */
+    @JSExport
+    public static String chessStartPuzzle(String id) {
+        ensureSession();
+        if (puzzleLibrary == null) return errorJson("关卡库尚未加载");
+        Puzzle p = puzzleLibrary.findById(id);
+        if (p == null) return errorJson("未知关卡: " + id);
+        lastGameOver = "";
+        activePuzzle = p;
+        difficulty = Difficulty.MEDIUM;
+        session.startFrom(p.fen, p.player, Difficulty.MEDIUM, p.moveLimit);
+        session.setPuzzleSolution(p.solution);
+        return stateJson();
+    }
+
+    /** 当前残局局面提示；无法提示时返回 "{}" */
+    @JSExport
+    public static String chessHint() {
+        ensureSession();
+        PuzzleHint h = session.requestHint();
+        if (h == null) return "{}";
+        return "{\"fromRow\":" + h.fromRow
+                + ",\"fromCol\":" + h.fromCol
+                + ",\"toRow\":" + h.toRow
+                + ",\"toCol\":" + h.toCol
+                + ",\"fromSolution\":" + h.fromSolution
+                + ",\"hintCount\":" + session.getHintCount() + "}";
+    }
+
+    /** 残局相关状态（含步数、提示次数、关卡信息） */
+    @JSExport
+    public static String chessPuzzleState() {
+        ensureSession();
+        return stateJson();
     }
 
     /** 根据棋谱与步数生成只读复盘局面 JSON */
@@ -318,6 +392,30 @@ public class ChessWebBridge {
         sb.append(",\"inCheck\":").append(session.getState() != GameState.GAME_OVER
                 && MoveValidator.isCheck(board, session.getCurrentTurn()));
         sb.append(",\"fen\":\"").append(escape(FenCodec.format(board, session.getCurrentTurn()))).append('"');
+        sb.append(",\"result\":\"").append(escape(session.getResult())).append('"');
+        sb.append(",\"puzzleId\":");
+        if (activePuzzle == null) {
+            sb.append("null");
+        } else {
+            sb.append('"').append(escape(activePuzzle.id)).append('"');
+        }
+        sb.append(",\"puzzleTitle\":");
+        if (activePuzzle == null) {
+            sb.append("null");
+        } else {
+            sb.append('"').append(escape(activePuzzle.title)).append('"');
+        }
+        sb.append(",\"puzzleHint\":");
+        if (activePuzzle == null) {
+            sb.append("null");
+        } else {
+            sb.append('"').append(escape(activePuzzle.hint)).append('"');
+        }
+        sb.append(",\"moveLimit\":").append(session.getPlayerMoveLimit());
+        sb.append(",\"moveCount\":").append(session.getPlayerMoveCount());
+        sb.append(",\"hintCount\":").append(session.getHintCount());
+        sb.append(",\"solutionIndex\":").append(session.getSolutionIndex());
+        sb.append(",\"deviated\":").append(session.isDeviated());
 
         Move last = session.getLastMove();
         sb.append(",\"lastMove\":");

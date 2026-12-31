@@ -1,6 +1,8 @@
 package com.chess.game;
 
+import com.chess.ai.AnalysisResult;
 import com.chess.ai.Difficulty;
+import com.chess.ai.PositionAnalyzer;
 import com.chess.model.*;
 
 import java.util.ArrayList;
@@ -12,7 +14,7 @@ import java.util.List;
  */
 public class GameSession {
     private final AiRunner aiRunner;
-    private final Color playerColor = Color.RED;
+    private Color playerColor = Color.RED;
 
     private GameListener listener;
     private Board board;
@@ -40,6 +42,16 @@ public class GameSession {
     // === 棋谱 ===
     private String initialFen;
     private String result = GameRecord.RESULT_UNFINISHED;
+
+    // === 残局闯关 ===
+    /** 玩家步数上限，<=0 表示不限 */
+    private int playerMoveLimit = 0;
+    private int playerMoveCount = 0;
+    /** 内置解法序列（坐标），null 表示非残局模式 */
+    private List<MoveRecord> solution;
+    private int solutionIndex = 0;
+    private boolean deviated = false;
+    private int hintCount = 0;
 
     public GameSession(AiRunner aiRunner, Difficulty difficulty) {
         this.aiRunner = aiRunner;
@@ -122,12 +134,19 @@ public class GameSession {
         move.execute(board);
         moveHistory.add(move);
         canUndo = true;
+        if (currentTurn == playerColor) playerMoveCount++;
+        trackSolution(move);
         clearSelection();
         recordPositionAfterMove(move, currentTurn);
         notifyBoardChanged();
 
         if (checkGameOver()) return;
         if (checkAdjudication()) return;
+        if (playerMoveLimit > 0 && playerMoveCount >= playerMoveLimit) {
+            result = playerColor == Color.RED ? GameRecord.RESULT_BLACK_WIN : GameRecord.RESULT_RED_WIN;
+            endGame("步数已用完，闯关失败");
+            return;
+        }
 
         currentTurn = currentTurn.opposite();
 
@@ -167,13 +186,14 @@ public class GameSession {
         if (actualMove != null) {
             actualMove.execute(board);
             moveHistory.add(actualMove);
+            trackSolution(actualMove);
             recordPositionAfterMove(actualMove, currentTurn);
             notifyBoardChanged();
 
             if (!checkGameOver() && !checkAdjudication()) {
                 currentTurn = currentTurn.opposite();
                 state = GameState.PLAYER_TURN;
-                notifyStatus("红方回合");
+                notifyStatus(currentTurn == Color.RED ? "红方回合" : "黑方回合");
             }
         } else {
             onGameOver(playerColor);
@@ -315,6 +335,7 @@ public class GameSession {
         this.difficulty = difficulty;
         this.board = new Board();
         this.board.init();
+        this.playerColor = Color.RED;
         this.state = GameState.PLAYER_TURN;
         this.currentTurn = Color.RED;
         this.selectedPiece = null;
@@ -323,6 +344,12 @@ public class GameSession {
         this.canUndo = false;
         this.initialFen = FenCodec.format(board, Color.RED);
         this.result = GameRecord.RESULT_UNFINISHED;
+        this.playerMoveLimit = 0;
+        this.playerMoveCount = 0;
+        this.solution = null;
+        this.solutionIndex = 0;
+        this.deviated = false;
+        this.hintCount = 0;
         resetHistory();
         notifyBoardChanged();
         notifySelection();
@@ -360,13 +387,37 @@ public class GameSession {
         if (moveHistory.isEmpty()) {
             canUndo = false;
         }
+        recomputePuzzleCounters();
         state = GameState.PLAYER_TURN;
         currentTurn = playerColor;
         selectedPiece = null;
         validMoves = new ArrayList<>();
         notifyBoardChanged();
         notifySelection();
-        notifyStatus("红方回合");
+        notifyStatus(currentTurn == Color.RED ? "红方回合" : "黑方回合");
+    }
+
+    private void recomputePuzzleCounters() {
+        playerMoveCount = 0;
+        for (Move m : moveHistory) {
+            if (m.piece.color == playerColor) playerMoveCount++;
+        }
+        solutionIndex = 0;
+        deviated = false;
+        if (solution == null) return;
+        for (Move m : moveHistory) {
+            if (!deviated && solutionIndex < solution.size()) {
+                MoveRecord expected = solution.get(solutionIndex);
+                if (expected.fromRow == m.fromRow && expected.fromCol == m.fromCol
+                        && expected.toRow == m.toRow && expected.toCol == m.toCol) {
+                    solutionIndex++;
+                } else {
+                    deviated = true;
+                }
+            } else {
+                deviated = true;
+            }
+        }
     }
 
     public boolean canUndo() {
@@ -437,6 +488,13 @@ public class GameSession {
         this.initialFen = record.initialFen;
         this.result = record.result;
         this.board = parsed;
+        this.playerColor = Color.RED;
+        this.playerMoveLimit = 0;
+        this.playerMoveCount = 0;
+        this.solution = null;
+        this.solutionIndex = 0;
+        this.deviated = false;
+        this.hintCount = 0;
         this.currentTurn = side;
         this.state = GameState.PLAYER_TURN;
         this.selectedPiece = null;
@@ -485,6 +543,13 @@ public class GameSession {
         aiRunner.cancel();
 
         this.board = parsed;
+        this.playerColor = Color.RED;
+        this.playerMoveLimit = 0;
+        this.playerMoveCount = 0;
+        this.solution = null;
+        this.solutionIndex = 0;
+        this.deviated = false;
+        this.hintCount = 0;
         this.initialFen = FenCodec.format(parsed, side);
         this.currentTurn = side;
         this.selectedPiece = null;
@@ -515,6 +580,108 @@ public class GameSession {
         if ("HARD".equals(name) || "EXTERNAL".equals(name)) return Difficulty.HARD;
         return Difficulty.MEDIUM;
     }
+
+    // === 残局闯关 ===
+
+    /**
+     * 从指定 FEN 开局，支持自定义玩家执方与玩家步数上限。
+     *
+     * @param fen            初始局面 FEN（轮走方字段决定先行方）
+     * @param playerColor    玩家执方
+     * @param difficulty     AI 难度
+     * @param playerMoveLimit 玩家最多走子步数，<=0 表示不限
+     */
+    public void startFrom(String fen, Color playerColor, Difficulty difficulty, int playerMoveLimit) {
+        Board parsed = FenCodec.parse(fen);
+        Color side = FenCodec.parseSide(sideField(fen));
+
+        aiGeneration++;
+        aiRunner.cancel();
+
+        this.playerColor = playerColor;
+        this.difficulty = difficulty;
+        this.board = parsed;
+        this.initialFen = FenCodec.format(parsed, side);
+        this.currentTurn = side;
+        this.selectedPiece = null;
+        this.validMoves = new ArrayList<>();
+        this.moveHistory.clear();
+        this.canUndo = false;
+        this.result = GameRecord.RESULT_UNFINISHED;
+        this.playerMoveLimit = Math.max(0, playerMoveLimit);
+        this.playerMoveCount = 0;
+        this.solution = null;
+        this.solutionIndex = 0;
+        this.deviated = false;
+        this.hintCount = 0;
+        resetHistory();
+
+        this.state = (side == playerColor) ? GameState.PLAYER_TURN : GameState.AI_THINKING;
+        notifyBoardChanged();
+        notifySelection();
+        if (state == GameState.AI_THINKING) {
+            notifyStatus("AI思考中...");
+            startAIThinking();
+        } else {
+            notifyStatus(side == Color.RED ? "红方回合" : "黑方回合");
+        }
+    }
+
+    /** 设置内置解法序列（用于提示与偏离判定） */
+    public void setPuzzleSolution(List<MoveRecord> solution) {
+        this.solution = solution == null ? null : new ArrayList<>(solution);
+        this.solutionIndex = 0;
+        this.deviated = false;
+    }
+
+    private void trackSolution(Move move) {
+        if (solution == null) return;
+        if (!deviated && solutionIndex < solution.size()) {
+            MoveRecord expected = solution.get(solutionIndex);
+            if (expected.fromRow == move.fromRow && expected.fromCol == move.fromCol
+                    && expected.toRow == move.toRow && expected.toCol == move.toCol) {
+                solutionIndex++;
+            } else {
+                deviated = true;
+            }
+        } else {
+            deviated = true;
+        }
+    }
+
+    /**
+     * 请求当前局面提示：未偏离时返回解法下一着，偏离时由引擎推荐着法。
+     * 仅在玩家回合有效；每次调用提示次数 +1。
+     */
+    public PuzzleHint requestHint() {
+        if (state != GameState.PLAYER_TURN || currentTurn != playerColor) return null;
+        int fr, fc, tr, tc;
+        boolean fromSolution;
+        if (solution != null && !deviated && solutionIndex < solution.size()) {
+            MoveRecord m = solution.get(solutionIndex);
+            fr = m.fromRow;
+            fc = m.fromCol;
+            tr = m.toRow;
+            tc = m.toCol;
+            fromSolution = true;
+        } else {
+            AnalysisResult r = PositionAnalyzer.analyze(board, currentTurn, 3, 150);
+            if (r == null || r.bestMove == null) return null;
+            fr = r.bestMove.fromRow;
+            fc = r.bestMove.fromCol;
+            tr = r.bestMove.toRow;
+            tc = r.bestMove.toCol;
+            fromSolution = false;
+        }
+        hintCount++;
+        return new PuzzleHint(fr, fc, tr, tc, fromSolution);
+    }
+
+    public int getPlayerMoveLimit() { return playerMoveLimit; }
+    public int getPlayerMoveCount() { return playerMoveCount; }
+    public int getHintCount()       { return hintCount; }
+    public int getSolutionIndex()   { return solutionIndex; }
+    public boolean isDeviated()     { return deviated; }
 
     public GameState getState()        { return state; }
     public Color getCurrentTurn()      { return currentTurn; }

@@ -34,6 +34,17 @@
         <input id="record-file" type="file" accept=".json,.xq.json,application/json" hidden>
         <button id="import-fen" type="button">导入FEN</button>
         <button id="export-fen" type="button">导出FEN</button>
+        <button id="puzzle-mode-btn" type="button">残局闯关</button>
+      </div>
+      <div id="puzzle-bar" class="puzzle-bar hidden">
+        <div class="puzzle-bar-row">
+          <span id="puzzle-title" class="puzzle-title">请选择关卡</span>
+          <span id="puzzle-moves" class="puzzle-moves"></span>
+          <button id="puzzle-hint" type="button" disabled>提示</button>
+          <button id="puzzle-restart" type="button" disabled>重来</button>
+          <button id="puzzle-back" type="button">返回对弈</button>
+        </div>
+        <div id="puzzle-hint-text" class="puzzle-hint-text hidden"></div>
       </div>
       <div class="status-row">
         <span class="side-badge">执红先行</span>
@@ -53,6 +64,14 @@
         </div>
       </div>
     </main>
+
+    <section id="puzzle-panel" class="puzzle-panel hidden">
+      <div class="panel-head">
+        <span class="panel-title">残局闯关</span>
+        <span id="puzzle-progress-summary" class="puzzle-progress-summary"></span>
+      </div>
+      <div id="puzzle-list" class="puzzle-list" aria-label="残局关卡列表"></div>
+    </section>
 
     <section class="record-panel">
       <div class="panel-head">

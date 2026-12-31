@@ -20,6 +20,13 @@ public class BoardCanvas extends Canvas {
     private Piece           selectedPiece;
     private List<Move>      validMoves = List.of();
 
+    // 提示高亮（残局闯关）
+    private boolean hasHint = false;
+    private int hintFromRow = -1;
+    private int hintFromCol = -1;
+    private int hintToRow = -1;
+    private int hintToCol = -1;
+
     // 通过 classpath 资源 URL 加载字体（全局注册，最可靠）
     private static final Font RED_FONT   = loadFont("/fonts/simkai.ttf", "KaiTi",   28);
     private static final Font BLACK_FONT = loadFont("/fonts/simfang.ttf", "FangSong", 28);
@@ -62,6 +69,21 @@ public class BoardCanvas extends Canvas {
     public void setSelected(Piece piece)          { this.selectedPiece = piece; draw(); }
     public void setValidMoves(List<Move> moves)   { this.validMoves = moves; draw(); }
     public void clearSelection()                  { this.selectedPiece = null; this.validMoves = List.of(); draw(); }
+
+    public void setHint(int fromRow, int fromCol, int toRow, int toCol) {
+        this.hasHint = true;
+        this.hintFromRow = fromRow;
+        this.hintFromCol = fromCol;
+        this.hintToRow = toRow;
+        this.hintToCol = toCol;
+        draw();
+    }
+
+    public void clearHint() {
+        if (!hasHint) return;
+        this.hasHint = false;
+        draw();
+    }
 
     public void draw() {
         GraphicsContext gc = getGraphicsContext2D();
@@ -230,6 +252,19 @@ public class BoardCanvas extends Canvas {
 
     // === 高亮 ===
     private void drawHighlights(GraphicsContext gc) {
+        if (hasHint) {
+            double fx = toX(hintFromCol), fy = toY(hintFromRow);
+            double tx = toX(hintToCol), ty = toY(hintToRow);
+            gc.setStroke(javafx.scene.paint.Color.web("#00BFFF", 0.9));
+            gc.setLineWidth(3.5);
+            gc.strokeLine(fx, fy, tx, ty);
+            double r = PIECE_RADIUS + 4;
+            gc.strokeOval(fx - r, fy - r, r * 2, r * 2);
+            gc.setFill(javafx.scene.paint.Color.web("#00BFFF", 0.25));
+            gc.fillOval(tx - r, ty - r, r * 2, r * 2);
+            gc.strokeOval(tx - r, ty - r, r * 2, r * 2);
+        }
+
         if (selectedPiece != null) {
             gc.setStroke(javafx.scene.paint.Color.web("#FFD700"));
             gc.setLineWidth(3);

@@ -34,8 +34,9 @@
   BoardRenderer.prototype.toRow = function (y) { return Math.round((y - PADDING) / CELL); };
   BoardRenderer.prototype.toCol = function (x) { return Math.round((x - PADDING) / CELL); };
 
-  BoardRenderer.prototype.render = function (state) {
+  BoardRenderer.prototype.render = function (state, hint) {
     this.state = state;
+    this.hint = hint || null;
     var dpr = global.devicePixelRatio || 1;
     if (this.dpr !== dpr || this.canvas.width !== Math.round(WIDTH * dpr)) {
       this.setupCanvas();
@@ -223,6 +224,29 @@
   BoardRenderer.prototype.drawHighlights = function (ctx) {
     var state = this.state;
     if (!state) return;
+
+    // 残局提示高亮
+    if (this.hint) {
+      var h = this.hint;
+      var hfx = this.toX(h.fromCol), hfy = this.toY(h.fromRow);
+      var htx = this.toX(h.toCol), hty = this.toY(h.toRow);
+      ctx.save();
+      ctx.strokeStyle = 'rgba(0, 191, 255, 0.9)';
+      ctx.lineWidth = 3.5;
+      ctx.beginPath();
+      ctx.moveTo(hfx, hfy);
+      ctx.lineTo(htx, hty);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(hfx, hfy, PIECE_RADIUS + 4, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.fillStyle = 'rgba(0, 191, 255, 0.25)';
+      ctx.beginPath();
+      ctx.arc(htx, hty, PIECE_RADIUS + 4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    }
 
     // 被将军方将帅高亮
     if (state.inCheck && state.turn && state.pieces) {
