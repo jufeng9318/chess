@@ -10,6 +10,9 @@ import com.chess.game.GameSession;
 import com.chess.game.GameState;
 import com.chess.game.MoveRecord;
 import com.chess.game.PlyAnalysis;
+import com.chess.game.puzzle.Puzzle;
+import com.chess.game.puzzle.PuzzleCodec;
+import com.chess.game.puzzle.PuzzleLibrary;
 import com.chess.model.Board;
 import com.chess.model.Color;
 import com.chess.model.FenCodec;
@@ -31,6 +34,7 @@ public class ChessWebBridge {
     private static String lastGameOver = "";
     private static PendingAiRunner aiRunner;
     private static int aiRequestSeq = 0;
+    private static PuzzleLibrary puzzleLibrary;
 
     /** TeaVM 入口：脚本加载时执行 */
     public static void main(String[] args) {
@@ -73,7 +77,7 @@ public class ChessWebBridge {
 
     @JSExport
     public static String chessRestart(int difficultyIndex) {
-        if (session == null) return chessNewGame(difficultyIndex);
+        if (session == null || session.isPuzzleMode()) return chessNewGame(difficultyIndex);
         difficulty = toDifficulty(difficultyIndex);
         lastStatus = "红方回合";
         lastGameOver = "";
@@ -218,6 +222,56 @@ public class ChessWebBridge {
         if (session == null) chessNewGame(1);
     }
 
+    // === 残局闯关导出 ===
+
+    @JSExport
+    public static String chessLoadPuzzles(String text) {
+        try {
+            List<Puzzle> puzzles = PuzzleCodec.parse(text);
+            puzzleLibrary = new PuzzleLibrary(puzzles);
+            StringBuilder sb = new StringBuilder("[");
+            for (int i = 0; i < puzzles.size(); i++) {
+                Puzzle p = puzzles.get(i);
+                if (i > 0) sb.append(',');
+                sb.append("{\"id\":\"").append(escape(p.id)).append('"');
+                sb.append(",\"title\":\"").append(escape(p.title)).append('"');
+                sb.append(",\"source\":\"").append(escape(p.source)).append('"');
+                sb.append(",\"player\":\"").append(p.playerColor.name()).append('"');
+                sb.append(",\"moveLimit\":").append(p.moveLimit);
+                sb.append(",\"difficulty\":\"").append(p.difficulty.name()).append("\"}");
+            }
+            sb.append(']');
+            return sb.toString();
+        } catch (Exception e) {
+            return errorJson(e.getMessage());
+        }
+    }
+
+    @JSExport
+    public static String chessStartPuzzle(String id) {
+        if (session == null) chessNewGame(1);
+        if (puzzleLibrary == null) return errorJson("关卡库尚未加载");
+        Puzzle puzzle = puzzleLibrary.byId(id);
+        if (puzzle == null) return errorJson("找不到关卡: " + id);
+        lastGameOver = "";
+        if (aiRunner != null) aiRunner.clearPending();
+        session.startPuzzle(puzzle, difficulty);
+        return stateJson();
+    }
+
+    @JSExport
+    public static String chessHint() {
+        if (session == null) return "{}";
+        session.requestHint();
+        return stateJson();
+    }
+
+    @JSExport
+    public static String chessPuzzleState() {
+        if (session == null) return "{}";
+        return stateJson();
+    }
+
     /** 根据棋谱与步数生成只读复盘局面 JSON */
     @JSExport
     public static String chessReplayState(String recordJson, int ply) {
@@ -318,6 +372,17 @@ public class ChessWebBridge {
         sb.append(",\"inCheck\":").append(session.getState() != GameState.GAME_OVER
                 && MoveValidator.isCheck(board, session.getCurrentTurn()));
         sb.append(",\"fen\":\"").append(escape(FenCodec.format(board, session.getCurrentTurn()))).append('"');
+        sb.append(",\"puzzleMode\":").append(session.isPuzzleMode());
+        sb.append(",\"playerMoveLimit\":").append(session.getPlayerMoveLimit());
+        sb.append(",\"playerMoveCount\":").append(session.getPlayerMoveCount());
+        sb.append(",\"hintCount\":").append(session.getHintCount());
+        sb.append(",\"puzzleSolved\":").append(session.isPuzzleSolved());
+        sb.append(",\"solutionDeviated\":").append(session.isSolutionDeviated());
+        sb.append(",\"stars\":").append(session.getStars());
+        Puzzle pz = session.getPuzzle();
+        sb.append(",\"puzzleId\":\"").append(pz == null ? "" : escape(pz.id)).append('"');
+        sb.append(",\"puzzleTitle\":\"").append(pz == null ? "" : escape(pz.title)).append('"');
+        sb.append(",\"puzzleSource\":\"").append(pz == null ? "" : escape(pz.source)).append('"');
 
         Move last = session.getLastMove();
         sb.append(",\"lastMove\":");
@@ -328,6 +393,17 @@ public class ChessWebBridge {
                     .append(",\"fromCol\":").append(last.fromCol)
                     .append(",\"toRow\":").append(last.toRow)
                     .append(",\"toCol\":").append(last.toCol).append('}');
+        }
+
+        Move hint = session.getHintMove();
+        sb.append(",\"hintMove\":");
+        if (hint == null) {
+            sb.append("null");
+        } else {
+            sb.append("{\"fromRow\":").append(hint.fromRow)
+                    .append(",\"fromCol\":").append(hint.fromCol)
+                    .append(",\"toRow\":").append(hint.toRow)
+                    .append(",\"toCol\":").append(hint.toCol).append('}');
         }
 
         Piece sel = session.getSelectedPiece();

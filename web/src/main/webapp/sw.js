@@ -1,5 +1,5 @@
 /* Service Worker：缓存静态资源，支持离线打开 */
-var CACHE_NAME = 'xiangqi-web-v2';
+var CACHE_NAME = 'xiangqi-web-v3';
 var ASSETS = [
   './',
   './index.html',
@@ -8,6 +8,7 @@ var ASSETS = [
   './js/app.js',
   './js/ai-worker.js',
   './js/gen/core.js',
+  './puzzles/classic.txt',
   './fonts/xiangqi-kai.woff2',
   './fonts/xiangqi-fang.woff2',
   './manifest.json',

@@ -39,14 +39,14 @@ Multi-module Maven project. Packages stay under `com.chess.*`.
   - `model/`: `Board` 10×9 网格；`Piece` 带 row/col；`Move` 支持 execute/undo；`MoveValidator` 集中实现所有走子规则（蹩马腿、塞象眼、炮翻山、过河兵、将帅对面、将军检测）；`FenCodec` 负责 FEN 导入导出。
   - `pieces/`: 各棋子子类，只覆盖 `getChar()` 用于显示。
   - `ai/`: `ChessAI`（单线程 Alpha-Beta + PVS + LMR + 置换表 + Killer/History + 静态搜索 + 期望窗口）、`Evaluator`、`OpeningBook`、`EndgameTable`、`PositionAnalyzer` / `RecordAnalysis`（复盘分析）、`Difficulty`（EASY/MEDIUM/HARD；`ChessAI` 映射深度 4/6/10，软时限 6 秒、硬时限 8 秒）、`ChessEngine` / `OurEngine`。
-  - `game/`: `GameSession` 无 UI 状态机（PLAYER_TURN → AI_THINKING → GAME_OVER，含重复局面/60 回合/长将/认输/和棋），通过 `GameListener` 通知 UI、通过 `AiRunner` 异步请求 AI；`GameRecord` / `MoveRecord` / `ChineseNotation` / `PositionKey` 支持棋谱、中文记谱与复盘。
+  - `game/`: `GameSession` 无 UI 状态机（PLAYER_TURN → AI_THINKING → GAME_OVER，含重复局面/60 回合/长将/认输/和棋，以及残局 `startFrom/startPuzzle/requestHint` 流程），通过 `GameListener` 通知 UI、通过 `AiRunner` 异步请求 AI；`GameRecord` / `MoveRecord` / `ChineseNotation` / `PositionKey` 支持棋谱、中文记谱与复盘；`game/puzzle/` 提供 `Puzzle` / `PuzzleCodec` / `PuzzleLibrary`，关卡数据在 `core/src/main/resources/puzzles/classic.txt`（12 关，`PuzzleValidationTest` 校验解法合法性）。
 - `desktop/` — JavaFX 桌面端（离线单机）：
   - `Main`、`view/BoardCanvas`（Canvas 命令式绘制，字体资源在 `desktop/src/main/resources/fonts`）、`view/GameView`。
   - `controller/GameController` 为 `GameSession` 的 JavaFX 适配器；`FxAiRunner` 后台线程搜索 + `Platform.runLater` 回调；`analysis/RecordAnalyzer` 后台分析。
-  - `store/RecordStore` 负责 `~/.xiangqi/` 下的棋谱与最近对局存取。
+  - `store/RecordStore` 负责 `~/.xiangqi/` 下的棋谱与最近对局存取；`store/PuzzleProgressStore` 负责 `~/.xiangqi/puzzle-progress.properties` 残局进度与最佳星级；`view/PuzzleView` 为残局闯关窗口（复用 `BoardCanvas` + `GameController`，支持提示高亮/重来/星级结算）。
   - `engine/ParallelChessAI` / `ParallelOurEngine`：桌面端 HARD 多线程并行根搜索；`EngineSettings` / `ExternalOrInternalEngine` 管理外部引擎配置与失败回退；`ElephantEyeEngine` 为外部 UCCI 引擎适配器（`ProcessBuilder`）。
 - `cli/` — `EngineCLI` 命令行协议工具（ucci / setboard / setside / go / bench / quit），供 `test/ucci_benchmark.py` 调用。
-- `web/` — TeaVM 把 core 编译为 `web/target/generated-webapp/js/gen/core.js`；`ChessWebBridge` 用 `@JSExport` 暴露 `chessNewGame / chessRestart / chessClickCell / chessApplyAiMove / chessUndo / chessResign / chessAgreeDraw / chessGetState / chessPendingAiRequest / chessApplyAiResult / chessFindBestMove / chessExportRecord / chessLoadRecord / chessImportFen / chessExportFen / chessReplayState / chessAnalyzePly`。前端 JS 在 `web/src/main/webapp/js/{board,app,ai-worker}.js`，AI 在 Web Worker 中单线程运行。
+- `web/` — TeaVM 把 core 编译为 `web/target/generated-webapp/js/gen/core.js`；`ChessWebBridge` 用 `@JSExport` 暴露 `chessNewGame / chessRestart / chessClickCell / chessApplyAiMove / chessUndo / chessResign / chessAgreeDraw / chessGetState / chessPendingAiRequest / chessApplyAiResult / chessFindBestMove / chessExportRecord / chessLoadRecord / chessImportFen / chessExportFen / chessReplayState / chessAnalyzePly / chessLoadPuzzles / chessStartPuzzle / chessHint / chessPuzzleState`。前端 JS 在 `web/src/main/webapp/js/{board,app,ai-worker}.js`，AI 在 Web Worker 中单线程运行；残局关卡由 `web/pom.xml` 从 core 资源复制到 `generated-webapp/puzzles/classic.txt`，前端通过 `fetch('puzzles/classic.txt')` 加载，进度存 `localStorage` 的 `xiangqi.puzzles`。
 
 ## Key Conventions
 

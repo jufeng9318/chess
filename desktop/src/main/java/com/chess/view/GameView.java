@@ -92,6 +92,10 @@ public class GameView {
         newGameBtn.setMinWidth(76);
         newGameBtn.setOnAction(e -> startNewGame());
 
+        Button puzzleBtn = new Button("残局闯关");
+        puzzleBtn.setMinWidth(84);
+        puzzleBtn.setOnAction(e -> new PuzzleView().show());
+
         undoBtn = new Button("悔棋");
         undoBtn.setMinWidth(76);
         undoBtn.setOnAction(e -> {
@@ -139,7 +143,7 @@ public class GameView {
         HBox actionRow = new HBox(8);
         actionRow.setAlignment(Pos.CENTER_LEFT);
         actionRow.getChildren().addAll(
-                new Label("难度:"), difficultyBox, newGameBtn, undoBtn, resignBtn, drawBtn,
+                new Label("难度:"), difficultyBox, newGameBtn, puzzleBtn, undoBtn, resignBtn, drawBtn,
                 new Separator(), saveBtn, openBtn, importFenBtn, exportFenBtn, settingsBtn
         );
 

@@ -19,6 +19,7 @@ public class BoardCanvas extends Canvas {
     private Board           board;
     private Piece           selectedPiece;
     private List<Move>      validMoves = List.of();
+    private Move            hintMove;
 
     // 通过 classpath 资源 URL 加载字体（全局注册，最可靠）
     private static final Font RED_FONT   = loadFont("/fonts/simkai.ttf", "KaiTi",   28);
@@ -62,6 +63,8 @@ public class BoardCanvas extends Canvas {
     public void setSelected(Piece piece)          { this.selectedPiece = piece; draw(); }
     public void setValidMoves(List<Move> moves)   { this.validMoves = moves; draw(); }
     public void clearSelection()                  { this.selectedPiece = null; this.validMoves = List.of(); draw(); }
+    public void setHintMove(Move move)            { this.hintMove = move; draw(); }
+    public Move getHintMove()                     { return hintMove; }
 
     public void draw() {
         GraphicsContext gc = getGraphicsContext2D();
@@ -253,6 +256,20 @@ public class BoardCanvas extends Canvas {
                 gc.setFill(javafx.scene.paint.Color.web("#44FF44", 0.6));
                 gc.fillOval(cx - 8, cy - 8, 16, 16);
             }
+        }
+
+        if (hintMove != null) {
+            double fx = toX(hintMove.fromCol), fy = toY(hintMove.fromRow);
+            double tx = toX(hintMove.toCol), ty = toY(hintMove.toRow);
+            gc.setStroke(javafx.scene.paint.Color.web("#00E5FF"));
+            gc.setLineWidth(4);
+            double r = PIECE_RADIUS + 6;
+            gc.strokeOval(fx - r, fy - r, r * 2, r * 2);
+            gc.strokeOval(tx - r, ty - r, r * 2, r * 2);
+            gc.setLineWidth(3);
+            gc.strokeLine(fx, fy, tx, ty);
+            gc.setFill(javafx.scene.paint.Color.web("#00E5FF"));
+            gc.fillOval(tx - 7, ty - 7, 14, 14);
         }
     }
 }

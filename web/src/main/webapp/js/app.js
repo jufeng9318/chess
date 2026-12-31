@@ -18,6 +18,15 @@
   var newGameBtn = document.getElementById('new-game');
   var playAgainBtn = document.getElementById('play-again');
   var viewRecordBtn = document.getElementById('view-record');
+  var modeToggleBtn = document.getElementById('puzzle-mode');
+  var recordPanelEl = document.getElementById('record-panel');
+  var puzzlePanel = document.getElementById('puzzle-panel');
+  var puzzleListEl = document.getElementById('puzzle-list');
+  var puzzleStepEl = document.getElementById('puzzle-step');
+  var puzzleHintInfoEl = document.getElementById('puzzle-hint-info');
+  var puzzleHintBtn = document.getElementById('puzzle-hint');
+  var puzzleRestartBtn = document.getElementById('puzzle-restart');
+  var puzzleExitBtn = document.getElementById('puzzle-exit');
 
   var saveRecordBtn = document.getElementById('save-record');
   var openRecordBtn = document.getElementById('open-record');
@@ -64,6 +73,12 @@
   var difficultyIndex = loadNumber('xiangqi.difficulty', 1);
   if (difficultyIndex < 0 || difficultyIndex > 2) difficultyIndex = 1;
   var soundOn = loadString('xiangqi.sound', 'on') !== 'off';
+
+  var puzzleModeActive = false;
+  var puzzles = [];
+  var currentPuzzleId = null;
+  var puzzleProgress = loadPuzzleProgress();
+  var puzzlesLoading = null;
 
   // === 存储与工具 ===
 
@@ -112,6 +127,31 @@
     } catch (e) {
       // ignore
     }
+  }
+
+  function loadPuzzleProgress() {
+    try {
+      var raw = localStorage.getItem('xiangqi.puzzles');
+      var obj = raw ? JSON.parse(raw) : {};
+      return obj && typeof obj === 'object' ? obj : {};
+    } catch (e) {
+      return {};
+    }
+  }
+
+  function savePuzzleProgress() {
+    try {
+      localStorage.setItem('xiangqi.puzzles', JSON.stringify(puzzleProgress));
+    } catch (e) {
+      // ignore
+    }
+  }
+
+  function starsText(n) {
+    var count = Math.max(0, Math.min(3, n || 0));
+    var s = '';
+    for (var i = 0; i < 3; i++) s += i < count ? '★' : '☆';
+    return s;
   }
 
   // === Web Worker ===
@@ -250,9 +290,9 @@
     var gameOverChanged = !!s.gameOver && s.gameOver !== prevGameOver;
 
     if (gameOverChanged) {
-      if (s.gameOver.indexOf('你赢了') >= 0) {
+      if (s.gameOver.indexOf('你赢了') >= 0 || s.gameOver.indexOf('闯关成功') >= 0) {
         playSound('win');
-      } else if (s.gameOver.indexOf('认输') >= 0) {
+      } else if (s.gameOver.indexOf('认输') >= 0 || s.gameOver.indexOf('闯关失败') >= 0) {
         playSound('lose');
       } else {
         playSound('draw');
@@ -282,10 +322,19 @@
   function render(newState) {
     if (!newState) return;
     state = newState;
-    saveRecentLocal();
+    if (!state.puzzleMode) saveRecentLocal();
 
-    // 对局结束自动进入复盘（末步）
-    if (state.state === 'GAME_OVER' && state.gameOver && !reviewing) {
+    if (state.puzzleMode) {
+      if (state.state === 'GAME_OVER' && state.puzzleSolved && state.stars > 0) {
+        var old = puzzleProgress[state.puzzleId];
+        if (!old || state.stars > (old.stars || 0)) {
+          puzzleProgress[state.puzzleId] = { stars: state.stars, hints: state.hintCount || 0 };
+          savePuzzleProgress();
+          refreshPuzzleList();
+        }
+      }
+    } else if (state.state === 'GAME_OVER' && state.gameOver && !reviewing) {
+      // 对局结束自动进入复盘（末步）
       reviewRecordJson = chessExportRecord();
       var rec = parse(reviewRecordJson);
       reviewPly = rec && rec.moves ? rec.moves.length : 0;
@@ -302,6 +351,22 @@
 
   function renderCurrent() {
     if (!state) return;
+    if (state.puzzleMode) {
+      renderer.render(state);
+      var pStatus = state.status || '';
+      if (state.inCheck && state.state !== 'GAME_OVER') pStatus += ' · 将军！';
+      statusEl.textContent = pStatus;
+      updatePuzzleInfo();
+      if (state.state === 'GAME_OVER' && state.gameOver && !overlayDismissed) {
+        overlayMessage.textContent = state.gameOver;
+        overlay.classList.remove('hidden');
+      } else {
+        overlay.classList.add('hidden');
+      }
+      updateActionButtons();
+      return;
+    }
+
     var boardState = reviewing && reviewState ? reviewState : state;
     renderer.render(boardState);
 
@@ -329,7 +394,42 @@
     updateEvalForPly(reviewing ? reviewPly : 0);
   }
 
+  function setPuzzleUi(active) {
+    if (puzzleModeActive === active) return;
+    puzzleModeActive = active;
+    if (recordPanelEl) recordPanelEl.classList.toggle('hidden', active);
+    if (puzzlePanel) puzzlePanel.classList.toggle('hidden', !active);
+    if (modeToggleBtn) modeToggleBtn.textContent = active ? '返回对弈' : '残局闯关';
+    if (playAgainBtn) playAgainBtn.textContent = active ? '重来' : '再来一局';
+    if (viewRecordBtn) viewRecordBtn.style.display = active ? 'none' : '';
+  }
+
   function updateActionButtons() {
+    var puzzleMode = !!(state && state.puzzleMode);
+    setPuzzleUi(puzzleMode);
+    if (puzzleMode) {
+      undoBtn.disabled = true;
+      resignBtn.disabled = true;
+      drawBtn.disabled = true;
+      exitReviewBtn.disabled = true;
+      analyzeBtn.disabled = true;
+      cancelAnalysisBtn.disabled = true;
+      newGameBtn.disabled = true;
+      difficultySelect.disabled = true;
+      saveRecordBtn.disabled = true;
+      openRecordBtn.disabled = true;
+      importFenBtn.disabled = true;
+      exportFenBtn.disabled = true;
+      if (puzzleHintBtn) puzzleHintBtn.disabled = !(state && state.state === 'PLAYER_TURN');
+      if (puzzleRestartBtn) puzzleRestartBtn.disabled = false;
+      return;
+    }
+    newGameBtn.disabled = false;
+    difficultySelect.disabled = false;
+    saveRecordBtn.disabled = false;
+    openRecordBtn.disabled = false;
+    importFenBtn.disabled = false;
+    exportFenBtn.disabled = false;
     var playerTurn = state && state.state === 'PLAYER_TURN' && !reviewing;
     undoBtn.disabled = reviewing || !state || !state.canUndo;
     resignBtn.disabled = !playerTurn;
@@ -337,6 +437,118 @@
     exitReviewBtn.disabled = !reviewing || (state && state.state === 'GAME_OVER');
     analyzeBtn.disabled = analysisRunning || (state && state.state === 'AI_THINKING');
     cancelAnalysisBtn.disabled = !analysisRunning;
+  }
+
+  // === 残局闯关 ===
+
+  function ensurePuzzlesLoaded() {
+    if (puzzles.length > 0) return Promise.resolve();
+    if (puzzlesLoading) return puzzlesLoading;
+    puzzlesLoading = fetch('puzzles/classic.txt').then(function (resp) {
+      if (!resp.ok) throw new Error('HTTP ' + resp.status);
+      return resp.text();
+    }).then(function (text) {
+      var raw = chessLoadPuzzles(text);
+      var parsed = parse(raw);
+      if (!parsed || parsed.error) {
+        throw new Error(parsed && parsed.error ? parsed.error : '关卡数据格式错误');
+      }
+      puzzles = parsed;
+      refreshPuzzleList();
+      return puzzles;
+    }).catch(function (err) {
+      puzzlesLoading = null;
+      window.alert('加载残局关卡失败: ' + err);
+      throw err;
+    });
+    return puzzlesLoading;
+  }
+
+  function refreshPuzzleList() {
+    if (!puzzleListEl) return;
+    if (!puzzles.length) {
+      puzzleListEl.innerHTML = '<div class="puzzle-empty">正在加载关卡...</div>';
+      return;
+    }
+    var groups = [['EASY', '简单'], ['MEDIUM', '普通'], ['HARD', '困难']];
+    var html = '';
+    for (var g = 0; g < groups.length; g++) {
+      var diff = groups[g][0];
+      var items = [];
+      for (var i = 0; i < puzzles.length; i++) {
+        if (puzzles[i].difficulty === diff) items.push(puzzles[i]);
+      }
+      if (!items.length) continue;
+      html += '<div class="puzzle-group-title">' + groups[g][1] + '（' + items.length + '）</div>';
+      for (var j = 0; j < items.length; j++) {
+        var p = items[j];
+        var rec = puzzleProgress[p.id];
+        var stars = rec && rec.stars ? rec.stars : 0;
+        var starText = stars > 0 ? starsText(stars) : '未通关';
+        var active = p.id === currentPuzzleId ? ' active' : '';
+        html += '<button type="button" class="puzzle-item' + active + '" data-puzzle-id="'
+          + escapeHtml(p.id) + '">' + escapeHtml(p.id + '  ' + p.title)
+          + '<span class="puzzle-stars">' + starText + '</span></button>';
+      }
+    }
+    puzzleListEl.innerHTML = html;
+  }
+
+  function updatePuzzleInfo() {
+    if (!state || !state.puzzleMode) return;
+    if (puzzleStepEl) {
+      puzzleStepEl.textContent = '步数: ' + (state.playerMoveCount || 0) + ' / ' + (state.playerMoveLimit || 0);
+    }
+    if (puzzleHintInfoEl) {
+      var txt = '提示: ' + (state.hintCount || 0) + ' 次';
+      if (state.puzzleSolved) txt += '  星级: ' + starsText(state.stars);
+      if (state.solutionDeviated) txt += '  (已偏离解法)';
+      puzzleHintInfoEl.textContent = txt;
+    }
+  }
+
+  function startPuzzle(id) {
+    cancelAnalysis();
+    resetWorker();
+    reviewing = false;
+    reviewRecordJson = null;
+    reviewPly = 0;
+    reviewState = null;
+    overlayDismissed = false;
+    analysisMap = {};
+    analysisProgressEl.textContent = '未分析';
+    prevLastMoveKey = null;
+    prevGameOver = '';
+    prevInCheck = false;
+    prevPieceCount = null;
+    var res = parse(chessStartPuzzle(id));
+    if (!res || res.error) {
+      window.alert('开始残局失败: ' + (res && res.error ? res.error : '未知错误'));
+      return;
+    }
+    currentPuzzleId = id;
+    setPuzzleUi(true);
+    refreshPuzzleList();
+    render(res);
+  }
+
+  function exitPuzzleMode() {
+    if (!puzzleModeActive && !(state && state.puzzleMode)) return;
+    currentPuzzleId = null;
+    setPuzzleUi(false);
+    startNewGame(difficultyIndex);
+  }
+
+  function enterPuzzleMode() {
+    if (puzzleModeActive) {
+      exitPuzzleMode();
+      return;
+    }
+    ensurePuzzlesLoaded().then(function (list) {
+      if (list && list.length) {
+        startPuzzle(list[0].id);
+      }
+    }).catch(function () {});
   }
 
   // === 棋谱列表与复盘 ===
@@ -494,6 +706,8 @@
     prevGameOver = '';
     prevInCheck = false;
     prevPieceCount = null;
+    currentPuzzleId = null;
+    setPuzzleUi(false);
     render(parse(chessRestart(diffIdx)));
   }
 
@@ -510,8 +724,41 @@
   });
 
   playAgainBtn.addEventListener('click', function () {
-    startNewGame(difficultyIndex);
+    if (puzzleModeActive && currentPuzzleId) {
+      startPuzzle(currentPuzzleId);
+    } else {
+      startNewGame(difficultyIndex);
+    }
   });
+
+  if (modeToggleBtn) {
+    modeToggleBtn.addEventListener('click', enterPuzzleMode);
+  }
+  if (puzzleExitBtn) {
+    puzzleExitBtn.addEventListener('click', exitPuzzleMode);
+  }
+  if (puzzleRestartBtn) {
+    puzzleRestartBtn.addEventListener('click', function () {
+      if (currentPuzzleId) startPuzzle(currentPuzzleId);
+    });
+  }
+  if (puzzleHintBtn) {
+    puzzleHintBtn.addEventListener('click', function () {
+      if (!state || !state.puzzleMode || state.state !== 'PLAYER_TURN') return;
+      render(parse(chessHint()));
+    });
+  }
+  if (puzzleListEl) {
+    puzzleListEl.addEventListener('click', function (e) {
+      var target = e.target;
+      while (target && target !== puzzleListEl && !(target.classList && target.classList.contains('puzzle-item'))) {
+        target = target.parentNode;
+      }
+      if (!target || target === puzzleListEl) return;
+      var id = target.getAttribute('data-puzzle-id');
+      if (id) startPuzzle(id);
+    });
+  }
 
   viewRecordBtn.addEventListener('click', function () {
     overlayDismissed = true;

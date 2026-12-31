@@ -20,6 +20,7 @@
 - **Web 端**：Canvas 响应式棋盘、鼠标/触摸交互、Web Worker AI、音效与设置持久化、PWA 离线可用
 - **棋谱与复盘**：中文记谱着法列表、首/上/下/末步复盘导航、FEN 导入导出、棋谱保存/打开（`.xq.json`）、最近一局自动保存
 - **AI 分析**：逐步评估分与最佳着法、评估条、失误/严重失误标记，支持进度显示与取消；外部 UCCI 引擎可选接入并失败自动回退内置引擎
+- **残局闯关**：12 关经典杀法残局（按难度分组），支持步数上限、提示高亮（偏离解法后由引擎推荐）、重来、星级结算与进度保存
 - **CLI 测试工具**：提供命令行接口，支持 FEN 局面解析与引擎基准测试
 - **单元测试**：JUnit 5 覆盖棋子走法、将军/将帅对面、困毙、重复/限着/长将、认输/和棋与初始局面 perft
 
@@ -97,11 +98,16 @@ chinese-chess/
 │   │   ├── Cannon.java              # 炮/砲（含翻山吃子）
 │   │   └── Pawn.java                # 兵/卒（含过河横向移动）
 │   ├── game/
-│   │   ├── GameSession.java         # 无 UI 对局状态机（回合/将军/重复/限着/认输和棋）
+│   │   ├── GameSession.java         # 无 UI 对局状态机（回合/将军/重复/限着/认输和棋/残局流程）
 │   │   ├── GameRecord.java          # 棋谱数据结构与序列化
 │   │   ├── ChineseNotation.java     # 中文记谱转换
 │   │   ├── PositionKey.java         # 局面键（重复/长将判定）
+│   │   ├── puzzle/
+│   │   │   ├── Puzzle.java          # 残局关卡模型（FEN/执方/步数/解法/提示/难度）
+│   │   │   ├── PuzzleCodec.java     # 行式关卡文本解析
+│   │   │   └── PuzzleLibrary.java   # 关卡库加载与按难度分组
 │   │   └── ...                      # MoveRecord / PlyAnalysis / AiRunner / GameListener
+│   └── resources/puzzles/classic.txt # 经典残局关卡数据（12 关）
 │   └── ai/
 │       ├── ChessAI.java             # Alpha-Beta 搜索 + PVS + LMR + 置换表 + 静态搜索
 │       ├── Evaluator.java           # 局面评估（子力值 + PST + 王安全）
@@ -116,15 +122,17 @@ chinese-chess/
 │   ├── java/com/chess/
 │   │   ├── Main.java                # 桌面程序入口
 │   │   ├── view/
-│   │   │   ├── BoardCanvas.java     # JavaFX Canvas 绘制棋盘与棋子
-│   │   │   └── GameView.java        # 游戏主窗口与工具栏
+│   │   │   ├── BoardCanvas.java     # JavaFX Canvas 绘制棋盘与棋子（含提示高亮）
+│   │   │   ├── GameView.java        # 游戏主窗口与工具栏
+│   │   │   └── PuzzleView.java      # 残局闯关窗口（关卡列表/提示/重来/星级）
 │   │   ├── controller/
 │   │   │   ├── GameController.java  # 状态机（玩家回合 → AI 思考 → 玩家回合）
 │   │   │   └── FxAiRunner.java      # 后台 AI 搜索与 JavaFX 回调
 │   │   ├── analysis/
 │   │   │   └── RecordAnalyzer.java  # 复盘分析（后台执行、可取消）
 │   │   ├── store/
-│   │   │   └── RecordStore.java     # 本地棋谱/最近对局存取（~/.xiangqi）
+│   │   │   ├── RecordStore.java     # 本地棋谱/最近对局存取（~/.xiangqi）
+│   │   │   └── PuzzleProgressStore.java # 残局进度与最佳星级（~/.xiangqi/puzzle-progress.properties）
 │   │   └── engine/
 │   │       ├── ParallelChessAI.java # HARD 多线程并行根搜索
 │   │       ├── ParallelOurEngine.java
@@ -157,6 +165,14 @@ chinese-chess/
 - **最近对局**：桌面端保存至 `~/.xiangqi/recent.xq.json`，Web 端保存至 `localStorage`，下次打开自动恢复。
 - **分析模式**：逐步给出评估分、最佳着法与失误/严重失误标记（分差 >150 为失误，>300 为严重失误），支持取消。
 - **外部引擎**：桌面端“引擎设置”可启用 UCCI 引擎（如 Pikafish / ElephantEye）、选择可执行文件并测试连接；分析优先使用外部引擎，困难难度可选外部引擎，不可用时自动回退内置引擎。
+
+## 残局闯关
+
+- **关卡库**：`core/src/main/resources/puzzles/classic.txt` 内置 12 关经典杀法残局（双车错、兵助车杀、卧槽马、双马护车等），按简单/普通/困难分组，包含玩家执黑关卡（AI 先行）。
+- **流程**：点击“残局闯关”（桌面端工具栏 / Web 端顶部）打开关卡列表；棋盘加载关卡 FEN，显示 `步数: 已走 / 上限`、提示次数与状态；玩家步数达到上限且未将死对方判闯关失败，对方无合法着法判闯关成功。
+- **提示**：未偏离内置解法时高亮解法下一着；偏离后回退到引擎推荐着法并高亮起点/终点。
+- **星级与进度**：无提示通关 3 星，使用 1 次提示 2 星，其余通关 1 星；桌面端进度保存至 `~/.xiangqi/puzzle-progress.properties`，Web 端保存至 `localStorage`（键 `xiangqi.puzzles`）。
+- **重来**：残局模式使用“重来”恢复初始局面并清零步数与提示次数，不提供悔棋/认输/和棋。
 
 ## 规则说明
 
@@ -210,7 +226,7 @@ chinese-chess/
 
 - 外部 UCCI 引擎需用户自备可执行文件（如 Pikafish / ElephantEye）并在桌面端“引擎设置”中配置路径；未配置时自动使用内置引擎。
 - 内置 AI 为纯 Java 搜索：Web 端在 Web Worker 中单线程运行，HARD 难度单步思考可能耗时数秒；桌面端 HARD 使用多线程并行根搜索。
-- 尚未内置残局库/云端棋谱；开局库覆盖常见开局，非开局阶段由搜索计算。
+- 尚未内置云端棋谱；残局关卡为首批 12 关经典杀法，可在 `core/src/main/resources/puzzles/classic.txt` 继续扩充；开局库覆盖常见开局，非开局阶段由搜索计算。
 - Web 端需通过 HTTP(S) 访问（不能直接 `file://`），以便启用 Web Worker、Service Worker 与 PWA 离线缓存。
 - 桌面端依赖 JavaFX 21，需要 JDK 17+；Windows 下需手动指定 JDK 17 路径。
 

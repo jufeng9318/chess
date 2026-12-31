@@ -1,0 +1,122 @@
+# 经典残局关卡（行式文本，字段说明见 PuzzleCodec）
+# solution 为坐标着法序列：fromRow,fromCol,toRow,toCol，红黑交替，从 FEN 轮走方开始
+
+id: 001
+title: 双车错
+source: 适情雅趣
+fen: 4k4/9/5R3/R8/9/9/9/9/9/3K5 r - - 0 1
+player: RED
+moveLimit: 3
+difficulty: MEDIUM
+solution: 2,3,2,4;0,4,0,3;3,8,3,3
+hint: 先用一车控制将门，再沉底将杀
+
+id: 002
+title: 兵助车杀
+source: 适情雅趣
+fen: 4k4/5P2R/9/9/8p/9/9/9/9/3K5 r - - 0 1
+player: RED
+moveLimit: 2
+difficulty: EASY
+solution: 1,0,0,0
+hint: 车沉底线，兵控将门
+
+id: 003
+title: 单炮巧胜
+source: 橘中秘
+fen: 4k1P2/5P3/8C/9/8p/9/9/9/9/3K5 r - - 0 1
+player: RED
+moveLimit: 2
+difficulty: EASY
+solution: 2,0,0,0
+hint: 炮借兵作炮架，封锁将门
+
+id: 004
+title: 卧槽马
+source: 橘中秘
+fen: 2P1k4/5P2R/9/5N3/8p/9/9/9/9/3K5 r - - 0 1
+player: RED
+moveLimit: 2
+difficulty: MEDIUM
+solution: 3,3,2,5
+hint: 马跳卧槽位，兵车封锁退路
+
+id: 005
+title: 兵临城下
+source: 适情雅趣
+fen: 4k4/3P1P3/4P4/5N3/8p/9/9/9/9/3K5 r - - 0 1
+player: RED
+moveLimit: 2
+difficulty: MEDIUM
+solution: 2,4,1,4
+hint: 中兵直进，马护兵身
+
+id: 006
+title: 双马护车
+source: 梅花谱
+fen: 3k5/9/9/9/9/9/3n5/5rn2/9/5K3 r - - 0 1
+player: BLACK
+moveLimit: 2
+difficulty: HARD
+solution: 9,3,9,4;7,3,9,3
+hint: 红帅只能平中，沉车将杀
+
+id: 007
+title: 双马护车（二）
+source: 梅花谱
+fen: 5k3/9/9/9/9/9/5n3/2nr5/9/3K5 r - - 0 1
+player: BLACK
+moveLimit: 2
+difficulty: HARD
+solution: 9,5,9,4;7,5,9,5
+hint: 红帅被迫平中，沉车将杀
+
+id: 008
+title: 沉底车
+source: 适情雅趣
+fen: 4k4/R4P3/9/9/8p/9/9/9/9/3K5 r - - 0 1
+player: RED
+moveLimit: 2
+difficulty: EASY
+solution: 1,8,0,8
+hint: 车沉底线，兵控将门
+
+id: 009
+title: 双车合璧
+source: 适情雅趣
+fen: 4k4/9/3R5/8R/9/9/9/9/9/3K5 r - - 0 1
+player: RED
+moveLimit: 3
+difficulty: MEDIUM
+solution: 2,5,2,4;0,4,0,3;3,0,3,3
+hint: 一车逼将离中，另一车沉底将杀
+
+id: 010
+title: 马炮争雄
+source: 橘中秘
+fen: 4k1P2/9/8C/5N3/8p/9/9/9/9/3K5 r - - 0 1
+player: RED
+moveLimit: 2
+difficulty: EASY
+solution: 2,0,0,0
+hint: 炮沉底线借兵作架，马控将门
+
+id: 011
+title: 卧槽马杀
+source: 橘中秘
+fen: 2P1k4/5P2R/9/1N7/8p/9/9/9/9/3K5 r - - 0 1
+player: RED
+moveLimit: 2
+difficulty: MEDIUM
+solution: 3,7,2,5
+hint: 马跃卧槽，兵控两肋
+
+id: 012
+title: 长车沉底
+source: 适情雅趣
+fen: 4k4/5P3/R8/9/8p/9/9/9/9/3K5 r - - 0 1
+player: RED
+moveLimit: 2
+difficulty: EASY
+solution: 2,8,0,8
+hint: 车直沉底线，兵控中路

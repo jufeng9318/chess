@@ -5,6 +5,7 @@ import com.chess.game.GameListener;
 import com.chess.game.GameRecord;
 import com.chess.game.GameSession;
 import com.chess.game.GameState;
+import com.chess.game.puzzle.Puzzle;
 import com.chess.model.Board;
 import com.chess.model.Color;
 import com.chess.model.FenCodec;
@@ -106,6 +107,14 @@ public class GameController implements GameListener {
         session.loadPosition(fen);
     }
 
+    public void startPuzzle(Puzzle puzzle, Difficulty difficulty) {
+        session.startPuzzle(puzzle, difficulty);
+    }
+
+    public Move requestHint() {
+        return session.requestHint();
+    }
+
     public String exportFen() {
         return FenCodec.format(session.getBoard(), session.getCurrentTurn());
     }
@@ -119,6 +128,7 @@ public class GameController implements GameListener {
     @Override
     public void onBoardChanged() {
         canvas.setBoard(session.getBoard());
+        canvas.setHintMove(session.getHintMove());
         if (boardChangeListener != null) boardChangeListener.run();
     }
 

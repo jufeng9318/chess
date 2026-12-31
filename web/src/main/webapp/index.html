@@ -23,6 +23,7 @@
           </select>
         </label>
         <button id="new-game" type="button">新游戏</button>
+        <button id="puzzle-mode" type="button">残局闯关</button>
         <button id="undo" type="button">悔棋</button>
         <button id="resign" type="button">认输</button>
         <button id="draw" type="button">和棋</button>
@@ -54,7 +55,22 @@
       </div>
     </main>
 
-    <section class="record-panel">
+    <section id="puzzle-panel" class="puzzle-panel hidden">
+      <div class="panel-head">
+        <span class="panel-title">残局闯关</span>
+        <span id="puzzle-progress-info" class="review-info"></span>
+      </div>
+      <div id="puzzle-list" class="puzzle-list" aria-label="关卡列表"></div>
+      <div class="puzzle-controls">
+        <span id="puzzle-step">步数: -</span>
+        <span id="puzzle-hint-info">提示: 0 次</span>
+        <button id="puzzle-hint" type="button">提示</button>
+        <button id="puzzle-restart" type="button">重来</button>
+        <button id="puzzle-exit" type="button">返回对弈</button>
+      </div>
+    </section>
+
+    <section id="record-panel" class="record-panel">
       <div class="panel-head">
         <span class="panel-title">棋谱</span>
         <div class="nav-buttons">

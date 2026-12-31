@@ -224,6 +224,32 @@
     var state = this.state;
     if (!state) return;
 
+    // 残局提示：起点/终点蓝圈与连线
+    if (state.hintMove) {
+      var hm = state.hintMove;
+      var hfx = this.toX(hm.fromCol), hfy = this.toY(hm.fromRow);
+      var htx = this.toX(hm.toCol), hty = this.toY(hm.toRow);
+      ctx.save();
+      ctx.strokeStyle = '#00E5FF';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.arc(hfx, hfy, PIECE_RADIUS + 6, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(htx, hty, PIECE_RADIUS + 6, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(hfx, hfy);
+      ctx.lineTo(htx, hty);
+      ctx.stroke();
+      ctx.fillStyle = '#00E5FF';
+      ctx.beginPath();
+      ctx.arc(htx, hty, 7, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
     // 被将军方将帅高亮
     if (state.inCheck && state.turn && state.pieces) {
       for (var i = 0; i < state.pieces.length; i++) {
