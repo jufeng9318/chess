@@ -177,4 +177,54 @@ class MoveValidatorTest {
         b.set(0, 4, new Chariot(Color.BLACK, 0, 4));
         assertTrue(MoveValidator.isCheck(b, Color.RED));
     }
+
+    @Test
+    void cannonCheckRequiresExactlyOneScreen() {
+        Board b = new Board();
+        b.set(9, 4, new King(Color.RED, 9, 4));
+        b.set(0, 3, new King(Color.BLACK, 0, 3));
+        b.set(5, 4, new Cannon(Color.BLACK, 5, 4));
+        assertFalse(MoveValidator.isCheck(b, Color.RED)); // 无炮架
+
+        b.set(6, 4, new Pawn(Color.RED, 6, 4));
+        assertTrue(MoveValidator.isCheck(b, Color.RED));  // 隔一子
+
+        b.set(7, 4, new Pawn(Color.RED, 7, 4));
+        assertFalse(MoveValidator.isCheck(b, Color.RED)); // 隔两子不成立
+    }
+
+    @Test
+    void horseCheckRespectsBlockedLeg() {
+        Board b = new Board();
+        b.set(9, 4, new King(Color.RED, 9, 4));
+        b.set(0, 3, new King(Color.BLACK, 0, 3));
+        b.set(7, 3, new Horse(Color.BLACK, 7, 3));
+        assertTrue(MoveValidator.isCheck(b, Color.RED));
+
+        b.set(8, 3, new Pawn(Color.RED, 8, 3)); // 蹩马腿
+        assertFalse(MoveValidator.isCheck(b, Color.RED));
+    }
+
+    @Test
+    void pawnCheckForwardAndSidewaysAfterRiver() {
+        Board b = new Board();
+        b.set(9, 4, new King(Color.RED, 9, 4));
+        b.set(0, 3, new King(Color.BLACK, 0, 3));
+        b.set(8, 4, new Pawn(Color.BLACK, 8, 4));
+        assertTrue(MoveValidator.isCheck(b, Color.RED)); // 黑卒向前
+
+        b.set(8, 4, null);
+        b.set(9, 3, new Pawn(Color.BLACK, 9, 3));
+        assertTrue(MoveValidator.isCheck(b, Color.RED)); // 过河卒横向
+
+        b.set(9, 3, null);
+        b.set(4, 4, new Pawn(Color.BLACK, 4, 4));
+        assertFalse(MoveValidator.isCheck(b, Color.RED)); // 未过河不能横向
+
+        Board b2 = new Board();
+        b2.set(0, 4, new King(Color.BLACK, 0, 4));
+        b2.set(9, 3, new King(Color.RED, 9, 3));
+        b2.set(1, 4, new Pawn(Color.RED, 1, 4));
+        assertTrue(MoveValidator.isCheck(b2, Color.BLACK)); // 红兵向前
+    }
 }

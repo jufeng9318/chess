@@ -19,11 +19,39 @@ import java.util.concurrent.TimeUnit;
  * core 的 {@link ChessAI} 只保留单线程搜索，供 Web 端（TeaVM）直接使用。
  */
 public class ParallelChessAI extends ChessAI {
+    /** 子实例默认置换表大小（2^18 项，约 3.5MB） */
+    public static final int DEFAULT_CHILD_TT_SIZE = 1 << 18;
+    public static final int MAX_PARALLEL_THREADS = 4;
+
     private static final int THREAD_COUNT =
-            Math.max(1, Runtime.getRuntime().availableProcessors() - 1);
+            Math.max(1, Runtime.getRuntime().availableProcessors());
+
+    private final int childTtSize;
 
     public ParallelChessAI(Difficulty difficulty) {
+        this(difficulty, DEFAULT_CHILD_TT_SIZE);
+    }
+
+    /** 指定并行子实例置换表大小，用于控制总内存 */
+    public ParallelChessAI(Difficulty difficulty, int childTtSize) {
         super(difficulty);
+        int size = MIN_TT_SIZE;
+        while (size < childTtSize && size < (1 << 30)) size <<= 1;
+        this.childTtSize = size;
+    }
+
+    public int getChildTtSize() {
+        return childTtSize;
+    }
+
+    public long getChildTTMemoryBytes() {
+        return (long) childTtSize * (8L + 4L + 1L + 1L);
+    }
+
+    /** 最坏情况下的置换表总内存：父实例 + 所有并行子实例 */
+    public long getMaxParallelTTMemoryBytes() {
+        int threads = Math.min(THREAD_COUNT, MAX_PARALLEL_THREADS);
+        return getTTMemoryBytes() + (long) threads * getChildTTMemoryBytes();
     }
 
     @Override
@@ -44,7 +72,7 @@ public class ParallelChessAI extends ChessAI {
         List<Move> rootMoves = orderedRootMoves(board, color);
         if (rootMoves.isEmpty()) return null;
 
-        int threads = Math.min(THREAD_COUNT, 4);
+        int threads = Math.min(THREAD_COUNT, MAX_PARALLEL_THREADS);
         ExecutorService executor = Executors.newFixedThreadPool(threads);
         List<Future<MoveScore>> futures = new ArrayList<>();
         long startMs = getSearchStartMs();
@@ -57,8 +85,10 @@ public class ParallelChessAI extends ChessAI {
 
             futures.add(executor.submit(() -> {
                 Board b = board.copy();
-                ChessAI ai = new ChessAI(getDifficulty());
+                ChessAI ai = new ChessAI(getDifficulty(), childTtSize);
                 ai.setSearchStartMs(startMs);
+                ai.setHardTimeLimitMs(getHardTimeLimitMs());
+                ai.setSoftTimeLimitMs(getSoftTimeLimitMs());
 
                 // 创建本地 Move 列表，引用新 board 上的棋子，避免多线程竞争
                 List<Move> localMoves = new ArrayList<>();
@@ -66,7 +96,9 @@ public class ParallelChessAI extends ChessAI {
                     Move m = rootMoves.get(j);
                     Piece p = b.get(m.fromRow, m.fromCol);
                     if (p != null && p.type == m.piece.type && p.color == m.piece.color) {
-                        localMoves.add(new Move(p, m.toRow, m.toCol));
+                        Move local = new Move(p, m.toRow, m.toCol);
+                        local.captured = b.get(m.toRow, m.toCol);
+                        localMoves.add(local);
                     }
                 }
 
@@ -84,17 +116,21 @@ public class ParallelChessAI extends ChessAI {
                         }
                     }
                 }
-                return new MoveScore(resultMove, local.score);
+                return new MoveScore(resultMove, local.score, local.nodes, local.depth);
             }));
         }
 
         // 收集结果
         Move bestMove = rootMoves.get(0);
         int bestScore = Integer.MIN_VALUE + 1;
+        int totalNodes = 0;
+        int maxCompletedDepth = 0;
         for (Future<MoveScore> future : futures) {
             try {
                 MoveScore ms = future.get();
-                if (ms.move != null && ms.score > bestScore) {
+                totalNodes += ms.nodes;
+                if (ms.depth > maxCompletedDepth) maxCompletedDepth = ms.depth;
+                if (ms.move != null && (bestScore == Integer.MIN_VALUE + 1 || ms.score > bestScore)) {
                     bestScore = ms.score;
                     bestMove = ms.move;
                 }
@@ -112,6 +148,8 @@ public class ParallelChessAI extends ChessAI {
             executor.shutdownNow();
         }
 
+        setNodesSearched(totalNodes);
+        setLastCompletedDepth(maxCompletedDepth);
         finishSearch(bestMove, bestScore);
         return bestMove;
     }

@@ -189,7 +189,7 @@ public class EngineCLI {
             nodes = countNodes(b, d, Color.RED);
             out.printf("depth=%d nodes=%d time=%dms nps=%d%n",
                     d, nodes, elapsed,
-                    elapsed > 0 ? (nodes * 1000 / elapsed) : 0);
+                    elapsed > 0 ? ((long) nodes * 1000 / elapsed) : 0);
         }
         long total = System.currentTimeMillis() - t0;
         out.println("total: " + total + "ms");

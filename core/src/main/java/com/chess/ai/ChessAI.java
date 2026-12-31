@@ -6,46 +6,44 @@ import java.util.*;
 /**
  * 中国象棋 AI — 专家增强版
  *
- * 核心改进：
- * 1. 修复整数溢出：best 初始化为 MIN_VALUE + 1（避免 -MIN_VALUE 溢出）
- * 2. Killer 深度计算正确（统一用 ply）
- * 3. 置换表键值包含轮走方（消除红黑同形混淆）
- * 4. 置换表支持 ALPHA/BETA/EXACT 三种类型
- * 5. PVS（主要变例搜索）+ LMR（延迟缩减）
- * 6. History Heuristic（历史启发）
- * 7. 改进的 Quiescence Search（静态搜索）
- * 8. 根搜索从 depth=3 开始（depth=2 只是评估，没有真正博弈）
- * 9. Aspiration Window（期望窗口）加速搜索
+ * 核心特性：
+ * 1. 迭代加深 Alpha-Beta（Negamax）+ PVS + LMR + 置换表 + Killer/History + 静态搜索 + 期望窗口
+ * 2. 置换表键值包含轮走方，支持 ALPHA/BETA/EXACT 三种类型，将杀分按 ply 归一化存储
+ * 3. Killer 按着法坐标/类型比较（Move.equals），不依赖对象引用
+ * 4. 静态搜索只搜索过滤送将后的合法着法；被将军时搜索全部合法解将着法且不做 stand-pat
+ * 5. 被将军时不应用宽度截断
+ * 6. 难度配置集中由 {@link Difficulty} 提供，EASY 按配置概率走候选/次优着法
  */
 public class ChessAI {
+    public static final int DEFAULT_TT_SIZE = 1 << 20;
+    public static final int MIN_TT_SIZE = 1 << 10;
+
+    private static final int MATE_BASE = 90000;
+    private static final int MATE_PLY_STEP = 50;
+    private static final int MATE_THRESHOLD = 80000;
+    private static final int UNINIT_SCORE = Integer.MIN_VALUE + 1;
+    private static final int MAX_QUIESCENCE_PLY = 30;
+
     private final int maxDepth;
+    private final Difficulty difficulty;
     private final Evaluator evaluator;
+    private final int ttSize;
+    private final boolean blunderEnabled;
+    private final double blunderRate;
+    private final Random random = new Random();
 
     private int nodesSearched = 0;
     private long searchStartMs = 0;
-    private static final long TIME_LIMIT_MS = 8000;
-    private static final long SOFT_TIME_LIMIT_MS = 6000;
-
-    // Zobrist 哈希（包含位置信息）
-    private static final long[][][][] PIECE_KEYS = new long[10][9][7][2];
-    private static final long SIDE_KEY;
-    static {
-        Random rng = new Random(42);
-        for (int r = 0; r < 10; r++)
-            for (int c = 0; c < 9; c++)
-                for (int t = 0; t < 7; t++)
-                    for (int ci = 0; ci < 2; ci++)
-                        PIECE_KEYS[r][c][t][ci] = rng.nextLong();
-        SIDE_KEY = rng.nextLong();
-    }
+    private long softTimeLimitMs;
+    private long hardTimeLimitMs;
+    private int lastCompletedDepth = 0;
 
     // 置换表（定长数组，比 HashMap 更快）
     private static final long TT_EMPTY = Long.MAX_VALUE;
-    private static final int TT_SIZE = 1_048_576; // 2^20 约100万项
-    private final long[]  ttHash  = new long[TT_SIZE];
-    private final int[]   ttScore = new int[TT_SIZE];
-    private final byte[]  ttDepth = new byte[TT_SIZE];
-    private final byte[]  ttType  = new byte[TT_SIZE];
+    private final long[]  ttHash;
+    private final int[]   ttScore;
+    private final byte[]  ttDepth;
+    private final byte[]  ttType;
     private static final int TT_ALPHA = 0, TT_BETA = 1, TT_EXACT = 2;
 
     // History Heuristic（每个格子一个分数）
@@ -55,41 +53,80 @@ public class ChessAI {
     // Killer moves [ply][2]
     private final Move[][] killers = new Move[64][2];
 
-    public ChessAI(Difficulty difficulty) {
-        this.difficulty = difficulty;
-        this.maxDepth = switch (difficulty) {
-            case EASY -> 4;
-            case MEDIUM -> 6;
-            case HARD -> 10;
-        };
-        this.evaluator = new Evaluator();
-        Arrays.fill(ttHash, TT_EMPTY);
-    }
+    // 开局库
+    private final OpeningBook openingBook = new OpeningBook();
 
-    /** 分析/自定义深度用途：指定最大深度与默认难度标签 */
-    public ChessAI(int depth) {
-        this.difficulty = Difficulty.EASY;
-        this.maxDepth = Math.max(1, depth);
-        this.evaluator = new Evaluator();
-        Arrays.fill(ttHash, TT_EMPTY);
-    }
-
-    private final Difficulty difficulty;
     private Move lastBestMove = null;
-    private int lastBestScore = Integer.MIN_VALUE + 1;
-    private long softTimeLimitMs = SOFT_TIME_LIMIT_MS;
+    private int lastBestScore = UNINIT_SCORE;
 
-    /** 设置单次搜索软时限（毫秒），用于分析等场景 */
+    public ChessAI(Difficulty difficulty) {
+        this(difficulty, DEFAULT_TT_SIZE);
+    }
+
+    /** 指定置换表大小（2 的幂，最小 MIN_TT_SIZE），供并行子实例控制内存 */
+    public ChessAI(Difficulty difficulty, int ttSize) {
+        this(difficulty, difficulty.maxDepth,
+                difficulty.softTimeLimitMs, difficulty.hardTimeLimitMs,
+                difficulty.blunderRate, ttSize);
+    }
+
+    /** 分析/自定义深度用途：指定最大深度，不启用拟人失误，默认 6 秒/8 秒时限 */
+    public ChessAI(int depth) {
+        this(Difficulty.MEDIUM, Math.max(1, depth),
+                Difficulty.HARD.softTimeLimitMs, Difficulty.HARD.hardTimeLimitMs,
+                0.0, DEFAULT_TT_SIZE);
+    }
+
+    private ChessAI(Difficulty difficulty, int maxDepth,
+                    long softTimeLimitMs, long hardTimeLimitMs,
+                    double blunderRate, int ttSize) {
+        this.difficulty = difficulty;
+        this.maxDepth = maxDepth;
+        this.softTimeLimitMs = softTimeLimitMs;
+        this.hardTimeLimitMs = hardTimeLimitMs;
+        this.blunderEnabled = blunderRate > 0;
+        this.blunderRate = blunderRate;
+        int size = MIN_TT_SIZE;
+        while (size < ttSize && size < (1 << 30)) size <<= 1;
+        this.ttSize = size;
+        this.ttHash  = new long[size];
+        this.ttScore = new int[size];
+        this.ttDepth = new byte[size];
+        this.ttType  = new byte[size];
+        this.evaluator = new Evaluator();
+        Arrays.fill(ttHash, TT_EMPTY);
+    }
+
+    /** 设置单次搜索软时限（毫秒），并同步收紧硬时限；用于分析等场景 */
     public void setSoftTimeLimitMs(long ms) {
-        this.softTimeLimitMs = Math.max(50, ms);
+        long s = Math.max(50, ms);
+        this.softTimeLimitMs = s;
+        this.hardTimeLimitMs = Math.max(s, Math.min(this.hardTimeLimitMs, s * 2));
+    }
+
+    /** 设置硬时限（毫秒） */
+    public void setHardTimeLimitMs(long ms) {
+        long h = Math.max(50, ms);
+        this.hardTimeLimitMs = h;
+        if (this.softTimeLimitMs > h) this.softTimeLimitMs = h;
+    }
+
+    public long getSoftTimeLimitMs() { return softTimeLimitMs; }
+    public long getHardTimeLimitMs() { return hardTimeLimitMs; }
+
+    public void setRandomSeed(long seed) {
+        random.setSeed(seed);
     }
 
     public int getLastBestScore() {
         return lastBestScore;
     }
 
-    // 开局库
-    private final OpeningBook openingBook = new OpeningBook();
+    public int getTTSize() { return ttSize; }
+
+    public long getTTMemoryBytes() {
+        return (long) ttSize * (8L + 4L + 1L + 1L);
+    }
 
     /** 单线程搜索最佳着法（Web 端直接使用；桌面端并行版本见 ParallelChessAI） */
     public Move getBestMove(Board board, Color color) {
@@ -108,15 +145,39 @@ public class ChessAI {
         List<Move> rootMoves = orderedRootMoves(board, color);
         if (rootMoves.isEmpty()) return null;
 
-        return getBestMoveSingle(board, color, rootMoves);
+        Move best = getBestMoveSingle(board, color, rootMoves);
+        if (best != null && blunderEnabled && rootMoves.size() > 1
+                && random.nextDouble() < blunderRate) {
+            Move blunder = chooseBlunderMove(rootMoves, best);
+            if (blunder != null) {
+                System.out.println("[AI] Blunder: " + blunder + " (best " + best + ")");
+                lastBestMove = blunder;
+                return blunder;
+            }
+        }
+        return best;
+    }
+
+    private Move chooseBlunderMove(List<Move> rootMoves, Move best) {
+        List<Move> candidates = new ArrayList<>();
+        for (Move m : rootMoves) {
+            if (!m.equals(best)) candidates.add(m);
+        }
+        if (candidates.isEmpty()) return null;
+        return candidates.get(random.nextInt(candidates.size()));
     }
 
     /** 初始化一次搜索的计时与启发式数据；并行搜索时由外层统一调用 */
     public void beginSearch() {
         nodesSearched = 0;
         searchStartMs = System.currentTimeMillis();
+        lastCompletedDepth = 0;
         Arrays.fill(historyRed,   0);
         Arrays.fill(historyBlack, 0);
+        for (Move[] k : killers) {
+            k[0] = null;
+            k[1] = null;
+        }
     }
 
     /** 查询开局库着法 */
@@ -135,8 +196,7 @@ public class ChessAI {
         if (lastBestMove != null) {
             for (int i = 0; i < rootMoves.size(); i++) {
                 Move m = rootMoves.get(i);
-                if (m.fromRow == lastBestMove.fromRow && m.fromCol == lastBestMove.fromCol
-                        && m.toRow == lastBestMove.toRow && m.toCol == lastBestMove.toCol) {
+                if (m.equals(lastBestMove)) {
                     rootMoves.remove(i);
                     rootMoves.add(0, m);
                     break;
@@ -149,69 +209,85 @@ public class ChessAI {
     /** 单线程搜索（给定已排序根着法） */
     private Move getBestMoveSingle(Board board, Color color, List<Move> rootMoves) {
         Move bestMove = rootMoves.get(0);
-        int bestScore = Integer.MIN_VALUE + 1;
+        int bestScore = UNINIT_SCORE;
+        int completedDepth = 0;
 
-        // 根搜索从深度3开始（depth=2 只有评估，没有 alpha-beta 比较）
         for (int depth = 3; depth <= maxDepth; depth++) {
-            if (timeOut()) break;
+            if (softTimeOut()) break;
 
             sortMoves(rootMoves, color, 0);
 
-            int localBest  = Integer.MIN_VALUE + 1;
-            Move localBestMove = bestMove;
-
-            // Aspiration Window：以上一层分数为中心开窗口
             int window = depth >= 4 ? 30 : 50;
-            int alpha = bestScore == Integer.MIN_VALUE + 1
-                    ? Integer.MIN_VALUE + 1 : Math.max(Integer.MIN_VALUE + 1, bestScore - window);
-            int beta  = bestScore == Integer.MIN_VALUE + 1
+            int alpha = bestScore == UNINIT_SCORE
+                    ? UNINIT_SCORE : Math.max(UNINIT_SCORE, bestScore - window);
+            int beta  = bestScore == UNINIT_SCORE
                     ? Integer.MAX_VALUE - 1 : Math.min(Integer.MAX_VALUE - 1, bestScore + window);
 
-            for (Move move : rootMoves) {
-                if (timeOut()) break;
+            int localBest;
+            Move localBestMove;
+            boolean aborted;
 
-                move.execute(board);
-                int score = -alphaBeta(board, depth - 1, -beta, -alpha,
-                        color.opposite(), 1);
-                move.undo(board);
+            while (true) {
+                localBest = UNINIT_SCORE;
+                localBestMove = bestMove;
+                aborted = false;
+                int searchAlpha = alpha;
 
-                if (score > localBest) {
-                    localBest = score;
-                    localBestMove = move;
-                }
+                for (Move move : rootMoves) {
+                    if (timeOut()) {
+                        aborted = true;
+                        break;
+                    }
 
-                // Aspiration 失败时扩大窗口重搜
-                if (score <= alpha || score >= beta) {
-                    int newAlpha = Integer.MIN_VALUE + 1;
-                    int newBeta  = Integer.MAX_VALUE - 1;
                     move.execute(board);
-                    score = -alphaBeta(board, depth - 1, newAlpha, newBeta,
+                    int score = -alphaBeta(board, depth - 1, -beta, -searchAlpha,
                             color.opposite(), 1);
                     move.undo(board);
+
                     if (score > localBest) {
                         localBest = score;
                         localBestMove = move;
                     }
+                    if (score > searchAlpha) searchAlpha = score;
+                    if (searchAlpha >= beta) break;
                 }
+
+                if (aborted) break;
+
+                // Aspiration 失败时扩大到全窗口重搜
+                if (localBest <= alpha || localBest >= beta) {
+                    alpha = UNINIT_SCORE;
+                    beta = Integer.MAX_VALUE - 1;
+                    continue;
+                }
+                break;
             }
 
-            if (!timeOut() && localBest > Integer.MIN_VALUE + 1) {
+            if (!aborted && localBest > UNINIT_SCORE) {
                 bestScore = localBest;
                 bestMove  = localBestMove;
+                completedDepth = depth;
             }
         }
 
-        finishSearch(bestMove, bestScore);
+        finishSearch(bestMove, bestScore, completedDepth);
         return bestMove;
     }
 
-    /** 搜索结果（着法 + 分数），供外部并行搜索合并结果使用 */
+    /** 搜索结果（着法 + 分数 + 节点/深度统计），供外部并行搜索合并结果使用 */
     public static final class MoveScore {
         public final Move move;
         public final int score;
+        public final int nodes;
+        public final int depth;
         public MoveScore(Move move, int score) {
+            this(move, score, 0, 0);
+        }
+        public MoveScore(Move move, int score, int nodes, int depth) {
             this.move = move;
             this.score = score;
+            this.nodes = nodes;
+            this.depth = depth;
         }
     }
 
@@ -220,33 +296,51 @@ public class ChessAI {
      * 供桌面端并行搜索把根着法分组后调用。
      */
     public MoveScore searchRootSubset(Board board, Color color, List<Move> rootMoves) {
-        Move localBestMove = null;
-        int localBestScore = Integer.MIN_VALUE + 1;
+        if (rootMoves.isEmpty()) return new MoveScore(null, UNINIT_SCORE, 0, 0);
+        Move localBestMove = rootMoves.get(0);
+        int localBestScore = UNINIT_SCORE;
+        int completedDepth = 0;
 
         for (int depth = 3; depth <= maxDepth; depth++) {
-            if (timeOut()) break;
+            if (softTimeOut()) break;
             sortMoves(rootMoves, color, 0);
 
-            int window = depth >= 4 ? 30 : 50;
-            int alpha = localBestScore == Integer.MIN_VALUE + 1
-                    ? Integer.MIN_VALUE + 1 : Math.max(Integer.MIN_VALUE + 1, localBestScore - window);
-            int beta = localBestScore == Integer.MIN_VALUE + 1
-                    ? Integer.MAX_VALUE - 1 : Math.min(Integer.MAX_VALUE - 1, localBestScore + window);
+            int localBest = UNINIT_SCORE;
+            Move localBestMoveAtDepth = localBestMove;
+            boolean aborted = false;
+            int alpha = UNINIT_SCORE;
+            int beta = Integer.MAX_VALUE - 1;
 
             for (Move move : rootMoves) {
-                if (timeOut()) break;
+                if (timeOut()) {
+                    aborted = true;
+                    break;
+                }
                 move.execute(board);
                 int score = -alphaBeta(board, depth - 1, -beta, -alpha, color.opposite(), 1);
                 move.undo(board);
 
-                if (score > localBestScore) {
-                    localBestScore = score;
-                    localBestMove = move;
+                if (score > localBest) {
+                    localBest = score;
+                    localBestMoveAtDepth = move;
                 }
+                if (score > alpha) alpha = score;
+            }
+
+            if (!aborted && localBest > UNINIT_SCORE) {
+                localBestScore = localBest;
+                localBestMove = localBestMoveAtDepth;
+                completedDepth = depth;
             }
         }
-        return new MoveScore(localBestMove, localBestScore);
+        return new MoveScore(localBestMove, localBestScore, nodesSearched, completedDepth);
     }
+
+    public int getNodesSearched() { return nodesSearched; }
+
+    protected void setLastCompletedDepth(int depth) { this.lastCompletedDepth = depth; }
+
+    protected void setNodesSearched(int nodes) { this.nodesSearched = nodes; }
 
     /** 与并行搜索的其它实例共享起始时间 */
     public void setSearchStartMs(long ms) {
@@ -259,58 +353,71 @@ public class ChessAI {
 
     /** 输出并记录本次搜索结果 */
     public void finishSearch(Move bestMove, int bestScore) {
+        finishSearch(bestMove, bestScore, lastCompletedDepth);
+    }
+
+    private void finishSearch(Move bestMove, int bestScore, int completedDepth) {
         long elapsed = System.currentTimeMillis() - searchStartMs;
-        System.out.println("[AI] d=" + maxDepth + " n=" + nodesSearched
+        int shownDepth = completedDepth > 0 ? completedDepth : maxDepth;
+        System.out.println("[AI] d=" + shownDepth + " n=" + nodesSearched
                 + " s=" + bestScore + " t=" + elapsed + "ms -> " + bestMove);
 
         lastBestMove = bestMove;
         lastBestScore = bestScore;
+        lastCompletedDepth = completedDepth;
     }
 
     public Difficulty getDifficulty() { return difficulty; }
     public int getMaxDepth()          { return maxDepth; }
 
-    private boolean timeOut() {
-        return System.currentTimeMillis() - searchStartMs > softTimeLimitMs;
+    private long elapsedMs() {
+        return System.currentTimeMillis() - searchStartMs;
     }
 
-    // ==================== Zobrist Hash ====================
-    private long zobristHash(Board board, Color side) {
-        long h = 0;
-        for (int r = 0; r < Board.ROWS; r++) {
-            for (int c = 0; c < Board.COLS; c++) {
-                Piece p = board.get(r, c);
-                if (p != null) {
-                    int ci = p.color == Color.RED ? 0 : 1;
-                    h ^= PIECE_KEYS[r][c][p.type.ordinal()][ci];
-                }
-            }
-        }
-        if (side == Color.BLACK) h ^= SIDE_KEY;
-        return h;
+    /** 软时限：不再开始新的迭代深度 */
+    private boolean softTimeOut() {
+        return elapsedMs() >= softTimeLimitMs;
+    }
+
+    /** 硬时限：搜索中兜底中止 */
+    private boolean timeOut() {
+        return elapsedMs() >= hardTimeLimitMs;
     }
 
     // ==================== Transposition Table ====================
-    private int ttIdx(long hash) { return (int) (hash & (TT_SIZE - 1)); }
+    private int ttIdx(long hash) { return (int) (hash & (ttSize - 1)); }
 
-    private int ttProbe(long hash, int depth, int alpha, int beta) {
-        int idx = ttIdx(hash);
-        if (ttHash[idx] != hash) return Integer.MIN_VALUE;
-        if (ttDepth[idx] < depth) return Integer.MIN_VALUE;
-
-        int s = ttScore[idx], t = ttType[idx];
-        if (t == TT_EXACT) return s;
-        if (t == TT_ALPHA && s <= alpha) return alpha;
-        if (t == TT_BETA  && s >= beta)  return beta;
-        return Integer.MIN_VALUE;
+    static int scoreToTT(int score, int ply) {
+        if (score > MATE_THRESHOLD) return score - ply * MATE_PLY_STEP;
+        if (score < -MATE_THRESHOLD) return score + ply * MATE_PLY_STEP;
+        return score;
     }
 
-    private void ttRecord(long hash, int depth, int score, int alpha, int beta) {
+    static int scoreFromTT(int score, int ply) {
+        if (score > MATE_THRESHOLD) return score + ply * MATE_PLY_STEP;
+        if (score < -MATE_THRESHOLD) return score - ply * MATE_PLY_STEP;
+        return score;
+    }
+
+    private int ttProbe(long hash, int depth, int alpha, int beta, int ply) {
+        int idx = ttIdx(hash);
+        if (ttHash[idx] != hash) return UNINIT_SCORE;
+        if (ttDepth[idx] < depth) return UNINIT_SCORE;
+
+        int s = scoreFromTT(ttScore[idx], ply);
+        int t = ttType[idx];
+        if (t == TT_EXACT) return s;
+        if (t == TT_ALPHA && s <= alpha) return s;
+        if (t == TT_BETA  && s >= beta)  return s;
+        return UNINIT_SCORE;
+    }
+
+    private void ttRecord(long hash, int depth, int score, int alpha, int beta, int ply) {
         int idx = ttIdx(hash);
         int type = score >= beta ? TT_BETA : (score <= alpha ? TT_ALPHA : TT_EXACT);
         if (ttDepth[idx] <= depth || ttHash[idx] != hash) {
             ttHash[idx]  = hash;
-            ttScore[idx] = score;
+            ttScore[idx] = scoreToTT(score, ply);
             ttDepth[idx] = (byte) depth;
             ttType[idx]  = (byte) type;
         }
@@ -334,44 +441,45 @@ public class ChessAI {
 
     // ==================== Alpha-Beta Search ====================
     int alphaBeta(Board board, int depth, int alpha, int beta,
-                          Color color, int ply) {
+                  Color color, int ply) {
         if (timeOut()) return 0;
         nodesSearched++;
+
+        if (depth <= 0) {
+            List<Move> legal = MoveValidator.getAllLegalMoves(board, color);
+            if (legal.isEmpty()) {
+                return -(MATE_BASE + ply * MATE_PLY_STEP);
+            }
+            return quiescence(board, alpha, beta, color, ply, legal);
+        }
 
         List<Move> moves = MoveValidator.getAllLegalMoves(board, color);
         if (moves.isEmpty()) {
             // 将死与困毙均判当前走子方负
-            return -(90000 + ply * 50);
+            return -(MATE_BASE + ply * MATE_PLY_STEP);
         }
 
-        // Quiescence 搜索
-        if (depth <= 0) {
-            return quiescence(board, alpha, beta, color, ply);
-        }
+        long hash = Zobrist.hash(board, color);
+        int ttScore = ttProbe(hash, depth, alpha, beta, ply);
+        if (ttScore != UNINIT_SCORE) return ttScore;
 
-        long hash = zobristHash(board, color);
-
-        // 置换表裁剪
-        int ttScore = ttProbe(hash, depth, alpha, beta);
-        if (ttScore != Integer.MIN_VALUE) return ttScore;
-
+        boolean inCheck = MoveValidator.isCheck(board, color);
         sortMoves(moves, color, ply);
 
-        // 深度很深时限制搜索宽度（至少保留 10 个）
+        // 深度较深且未被将军时限制宽度；被将军时必须搜索全部合法解将着法
         int searchLimit = moves.size();
-        if (depth >= 4 && moves.size() > 12) {
-            searchLimit = 12;
+        if (!inCheck && depth >= 4 && moves.size() > 24) {
+            searchLimit = 24;
         }
 
-        int best = Integer.MIN_VALUE + 1;
+        int best = UNINIT_SCORE;
 
-        for (int i = 0; i < searchLimit && i < moves.size(); i++) {
+        for (int i = 0; i < searchLimit; i++) {
             if (timeOut()) break;
             Move move = moves.get(i);
 
             int score;
             if (i == 0) {
-                // 第一个着法：全窗口搜索
                 move.execute(board);
                 score = -alphaBeta(board, depth - 1, -beta, -alpha,
                         color.opposite(), ply + 1);
@@ -402,64 +510,109 @@ public class ChessAI {
             }
         }
 
-        ttRecord(hash, depth, best, alpha, beta);
+        if (timeOut()) return 0;
+        ttRecord(hash, depth, best, alpha, beta, ply);
         return best;
     }
 
     // ==================== Quiescence Search ====================
-    private int quiescence(Board board, int alpha, int beta, Color color, int ply) {
+    private int evalFor(Board board, Color color) {
+        int e = evaluator.evaluate(board);
+        return color == Color.RED ? e : -e;
+    }
+
+    int quiescence(Board board, int alpha, int beta, Color color, int ply) {
         if (timeOut()) return 0;
         nodesSearched++;
-        if (ply > 20) return evaluator.evaluate(board);
+        if (ply > MAX_QUIESCENCE_PLY) return evalFor(board, color);
 
-        int standPat = evaluator.evaluate(board);
-        if (color == Color.RED) {
-            if (standPat >= beta) return beta;
-            alpha = Math.max(alpha, standPat);
-        } else {
-            if (-standPat <= alpha) return alpha;
-            beta = Math.min(beta, -standPat);
+        if (MoveValidator.isCheck(board, color)) {
+            List<Move> evasions = MoveValidator.getAllLegalMoves(board, color);
+            if (evasions.isEmpty()) {
+                return -(MATE_BASE + ply * MATE_PLY_STEP);
+            }
+            return searchQuiescenceMoves(board, evasions, alpha, beta, color, ply, UNINIT_SCORE);
         }
 
-        List<Move> caps = new ArrayList<>();
+        int standPat = evalFor(board, color);
+        if (standPat >= beta) return standPat;
+        if (standPat > alpha) alpha = standPat;
+
+        List<Move> pseudoCaps = new ArrayList<>();
         for (Piece p : board.getAllPieces(color)) {
             for (Move m : MoveValidator.getLegalMoves(board, p)) {
-                if (board.get(m.toRow, m.toCol) != null) caps.add(m);
+                Piece target = board.get(m.toRow, m.toCol);
+                if (target != null) {
+                    m.captured = target;
+                    pseudoCaps.add(m);
+                }
             }
         }
-        if (caps.isEmpty()) return standPat;
+        if (pseudoCaps.isEmpty()) return standPat;
 
-        caps.sort((a, b) -> mvvScore(b) - mvvScore(a));
+        List<Move> legalCaps = MoveValidator.filterMovesCausingOwnCheck(board, pseudoCaps);
+        if (legalCaps.isEmpty()) return standPat;
 
-        for (Move move : caps) {
+        return searchQuiescenceMoves(board, legalCaps, alpha, beta, color, ply, standPat);
+    }
+
+    /**
+     * 已持有全部合法着法时的静态搜索入口（depth<=0 的叶节点复用 alphaBeta 生成的合法着法）。
+     */
+    private int quiescence(Board board, int alpha, int beta, Color color, int ply,
+                           List<Move> legalMoves) {
+        if (timeOut()) return 0;
+        nodesSearched++;
+        if (legalMoves.isEmpty()) {
+            return -(MATE_BASE + ply * MATE_PLY_STEP);
+        }
+        if (ply > MAX_QUIESCENCE_PLY) return evalFor(board, color);
+
+        if (MoveValidator.isCheck(board, color)) {
+            return searchQuiescenceMoves(board, legalMoves, alpha, beta, color, ply, UNINIT_SCORE);
+        }
+
+        int standPat = evalFor(board, color);
+        if (standPat >= beta) return standPat;
+        if (standPat > alpha) alpha = standPat;
+
+        List<Move> legalCaps = new ArrayList<>();
+        for (Move m : legalMoves) {
+            if (board.get(m.toRow, m.toCol) != null) legalCaps.add(m);
+        }
+        if (legalCaps.isEmpty()) return standPat;
+
+        return searchQuiescenceMoves(board, legalCaps, alpha, beta, color, ply, standPat);
+    }
+
+    private int searchQuiescenceMoves(Board board, List<Move> moves,
+                                      int alpha, int beta, Color color, int ply, int best) {
+        sortMoves(moves, color, ply);
+        for (Move move : moves) {
             if (timeOut()) break;
             move.execute(board);
-            int score = -quiescence(board, alpha, beta, color.opposite(), ply + 1);
+            int score = -quiescence(board, -beta, -alpha, color.opposite(), ply + 1);
             move.undo(board);
 
-            if (color == Color.RED) {
-                alpha = Math.max(alpha, score);
-                if (alpha >= beta) break;
-            } else {
-                beta = Math.min(beta, score);
-                if (beta <= alpha) break;
-            }
+            if (score > best) best = score;
+            if (score > alpha) alpha = score;
+            if (alpha >= beta) break;
         }
-        return color == Color.RED ? alpha : beta;
+        return best;
     }
 
     // ==================== Move Ordering ====================
-    private void recordKiller(Move move, int ply) {
+    void recordKiller(Move move, int ply) {
         if (move.captured != null) return;
         if (ply < killers.length) {
-            if (killers[ply][0] != move) {
+            if (!move.equals(killers[ply][0])) {
                 killers[ply][1] = killers[ply][0];
                 killers[ply][0] = move;
             }
         }
     }
 
-    private void sortMoves(List<Move> moves, Color color, int ply) {
+    void sortMoves(List<Move> moves, Color color, int ply) {
         Move[] k = ply < killers.length ? killers[ply] : null;
 
         moves.sort((a, b) -> {
@@ -467,10 +620,10 @@ public class ChessAI {
             int va = mvvScore(a), vb = mvvScore(b);
             if (vb != va) return vb - va;
 
-            // 2. Killer
+            // 2. Killer（按着法坐标/类型匹配）
             if (k != null) {
-                boolean aK = (a == k[0] || a == k[1]);
-                boolean bK = (b == k[0] || b == k[1]);
+                boolean aK = a.equals(k[0]) || a.equals(k[1]);
+                boolean bK = b.equals(k[0]) || b.equals(k[1]);
                 if (aK && !bK) return -1;
                 if (bK && !aK) return  1;
             }

@@ -1,26 +1,39 @@
 package com.chess.ai;
 
 import com.chess.model.*;
-import com.chess.pieces.*;
 
 import java.util.*;
 
 /**
- * 中国象棋开局库 — 扩充版
- * 内置常见开局变化，覆盖初始局面及若干后续变化
+ * 中国象棋开局库
+ * - 使用 Zobrist 哈希索引局面（含轮走方）
+ * - 命中后校验候选着法在当前局面合法，非法/冲突返回 null 交由搜索处理
+ * - 内置常见开局变化（中炮、屏风马、仙人指路、飞相局、过宫炮、起马局等）
  */
 public class OpeningBook {
 
     // 局面哈希 -> 候选着法列表（每个着法带评分，分数高者优先）
     private final Map<Long, List<BookMove>> book = new HashMap<>();
+    private final List<BookSample> samples = new ArrayList<>();
+    private final Random random;
+    private int rejectedLines = 0;
 
     public OpeningBook() {
+        this(new Random());
+    }
+
+    public OpeningBook(long seed) {
+        this(new Random(seed));
+    }
+
+    public OpeningBook(Random random) {
+        this.random = random;
         initBook();
     }
 
-    /** 查询开局库，返回最佳库着法，无则返回null */
+    /** 查询开局库，返回最佳库着法，无合法库着法时返回 null */
     public Move findBookMove(Board board, Color color) {
-        long hash = computeHash(board, color);
+        long hash = Zobrist.hash(board, color);
         List<BookMove> moves = book.get(hash);
         if (moves == null || moves.isEmpty()) return null;
 
@@ -30,404 +43,311 @@ public class OpeningBook {
 
         // 从前1/3的高分变化中随机选择（增加多样性）
         int topCount = Math.max(1, sorted.size() / 3);
-        BookMove bm = sorted.get(new Random().nextInt(topCount));
-        Piece piece = board.get(bm.fromRow, bm.fromCol);
-        if (piece == null || piece.color != color) return null;
+        BookMove bm = sorted.get(random.nextInt(topCount));
 
-        return new Move(piece, bm.toRow, bm.toCol);
+        return validateMove(board, color, bm.fromRow, bm.fromCol, bm.toRow, bm.toCol);
     }
 
-    // ===================== 局面哈希 =====================
-
-    private long computeHash(Board board, Color side) {
-        long h = 0;
-        for (int r = 0; r < Board.ROWS; r++) {
-            for (int c = 0; c < Board.COLS; c++) {
-                Piece p = board.get(r, c);
-                if (p != null) {
-                    h ^= (long) (p.type.ordinal() + 1) * (r * 9 + c + 1) * (p.color == Color.RED ? 1 : 31);
-                }
+    /** 校验着法在当前局面是否合法，合法则返回对应 Move，否则返回 null */
+    private static Move validateMove(Board board, Color color,
+                                     int fromRow, int fromCol, int toRow, int toCol) {
+        Piece piece = board.get(fromRow, fromCol);
+        if (piece == null || piece.color != color) return null;
+        for (Move m : MoveValidator.getLegalMoves(board, piece)) {
+            if (m.toRow == toRow && m.toCol == toCol) {
+                m.execute(board);
+                boolean legal = !MoveValidator.isCheck(board, color);
+                m.undo(board);
+                return legal ? m : null;
             }
         }
-        h ^= (side == Color.RED ? 0x12345678L : 0x9ABCDEF0L);
-        return h;
+        return null;
     }
 
     // ===================== 初始化开局库 =====================
 
     private void initBook() {
-        // 初始局面
-        Board initial = new Board();
-        initial.init();
-
-        // ===== 红方开局（先行方）=====
-        addMoves(initial, Color.RED,
-                // 中炮（炮二平五 / 炮八平五）
-                move(7, 1, 7, 4, 100),   // 中炮（炮二平五）
-                move(7, 7, 7, 4, 100),   // 中炮（炮八平五）
-
-                // 仙人指路
-                move(6, 6, 5, 6, 80),    // 兵七进一
-                move(6, 2, 5, 2, 80),    // 兵三进一
-
-                // 飞相
-                move(9, 6, 7, 4, 70),    // 相七进五
-                move(9, 2, 7, 0, 70),    // 相三进五
-
-                // 屏风马
-                move(9, 7, 7, 6, 85),    // 马八进七
-                move(9, 1, 7, 2, 85),    // 马二进三
-
-                // 横车
-                move(9, 0, 8, 0, 60),    // 车九进一
-                move(9, 8, 8, 8, 60),    // 车一进一
-
-                // 进兵
-                move(6, 4, 5, 4, 50),    // 兵五进一
-                move(6, 0, 5, 0, 40),    // 兵一进一
-                move(6, 8, 5, 8, 40),    // 兵九进一
-                move(6, 2, 5, 2, 45),    // 兵三进一（重复仙人指路，增加权重）
-                move(6, 6, 5, 6, 45),    // 兵七进一（重复）
-
-                // 进炮
-                move(7, 1, 5, 1, 55),    // 炮二进四
-                move(7, 7, 5, 7, 55),    // 炮八进四
-
-                // 马进边
-                move(9, 1, 7, 0, 40),    // 马二进一（边马，不太常见）
-                move(9, 7, 7, 8, 40),    // 马八进九（边马）
-
-                // 仕角
-                move(9, 3, 8, 4, 35),    // 仕四进五
-                move(9, 5, 8, 4, 35)     // 仕六进五
-        );
-
-        // ===== 黑方开局（后行方）=====
-        addMoves(initial, Color.BLACK,
-                // 屏风马（应对中炮）
-                move(0, 7, 2, 6, 100),   // 马8进7
-                move(0, 1, 2, 2, 100),   // 马2进3
-
-                // 反架中炮（列手炮）
-                move(2, 1, 2, 4, 90),    // 炮2平5
-                move(2, 7, 2, 4, 90),    // 炮8平5
-
-                // 飞象
-                move(0, 6, 2, 4, 75),    // 象七进五
-                move(0, 2, 2, 0, 75),    // 象三进五
-
-                // 横车
-                move(0, 0, 1, 0, 65),    // 车9进1
-                move(0, 8, 1, 8, 65),    // 车1进1
-
-                // 进卒
-                move(3, 4, 4, 4, 60),    //卒5进一
-                move(3, 0, 4, 0, 50),    //卒1进一
-                move(3, 8, 4, 8, 50),    //卒9进一
-                move(3, 2, 4, 2, 55),    //卒3进一
-                move(3, 6, 4, 6, 55),    //卒7进一
-
-                // 进炮
-                move(2, 1, 4, 1, 55),    // 炮2进四
-                move(2, 7, 4, 7, 55),    // 炮8进四
-
-                // 马进边
-                move(0, 1, 2, 0, 40),    // 马2进1
-                move(0, 7, 2, 8, 40),    // 马8进9
-
-                // 仕角
-                move(0, 3, 1, 4, 35),    // 士4进5
-                move(0, 5, 1, 4, 35)     // 士6进5
-        );
-
-        // ===== 后续变化（通过模拟走子生成局面哈希）=====
-        initFollowUps(initial);
+        initCenterCannon();
+        initPawnOpening();
+        initElephantOpening();
+        initHorseOpening();
+        initPalaceCannonOpening();
+        initSideRookOpening();
+        initPawnAdvanceOpening();
+        initAdvisorAndEdgeOpening();
     }
 
-    /** 添加后续变化：模拟常见开局序列 */
-    private void initFollowUps(Board initial) {
-        // 红方中炮 -> 黑方屏风马 -> 红方马八进七
-        addSequence(initial, Color.RED,
-                move(7, 1, 7, 4, 100),   // 红炮二平五
-                move(0, 7, 2, 6, 100),   // 黑马8进7
-                // 红方可选：
-                move(9, 7, 7, 6, 95),    // 红马八进七（屏风马正
-                move(9, 1, 7, 2, 90),    // 红马二进三
-                move(9, 0, 8, 0, 85),    // 红车九进一（横车
-                move(6, 6, 5, 6, 80)     // 红兵七进一
-        );
+    /** 中炮开局（含屏风马、顺炮/列手炮、飞象、进卒、横车、进炮、反宫马等应对） */
+    private void initCenterCannon() {
+        for (String f : new String[]{"h7e7", "b7e7"}) {
+            String otherAdv = f.equals("h7e7") ? "b7b3" : "h7h3";
+            String otherAdv2 = f.equals("h7e7") ? "b7b5" : "h7h5";
+            String otherFlat = f.equals("h7e7") ? "b7c7" : "h7h5";
 
-        // 红方中炮 -> 黑方屏风马 -> 红方马八进七 -> 黑方马二进三
-        addSequence(initial, Color.BLACK,
-                move(7, 1, 7, 4, 100),   // 红炮二平五
-                move(0, 7, 2, 6, 100),   // 黑马8进7
-                move(9, 7, 7, 6, 95),    // 红马八进七
-                move(0, 1, 2, 2, 100),   // 黑马2进3
-                // 红方可选：
-                move(9, 0, 8, 0, 90),    // 红车九进一
-                move(6, 6, 5, 6, 85),    // 红兵七进一
-                move(9, 1, 7, 2, 80)     // 红马二进三
-        );
+            // 对屏风马
+            addLine(f + " h0g2 h9g7 b0c2 a9a8", 100);
+            addLine(f + " h0g2 h9g7 b0c2 i9i8", 98);
+            addLine(f + " h0g2 h9g7 b0c2 g6g5", 96);
+            addLine(f + " h0g2 h9g7 b0c2 c6c5", 94);
+            addLine(f + " h0g2 h9g7 b0c2 e6e5", 93);
+            addLine(f + " h0g2 h9g7 b0c2 " + otherAdv, 92);
+            addLine(f + " h0g2 h9g7 b0c2 " + otherAdv2, 90);
+            addLine(f + " h0g2 h9g7 b0c2 " + otherFlat, 89);
+            addLine(f + " h0g2 h9g7 b0c2 d9e8", 88);
+            addLine(f + " h0g2 h9g7 b0c2 f9e8", 87);
+            addLine(f + " h0g2 h9g7 b0c2 e7f7", 86);
+            addLine(f + " h0g2 h9g7 b0c2 e7d7", 85);
+            addLine(f + " h0g2 b9c7 b0c2 h9g7", 95);
+            addLine(f + " h0g2 b9c7 b0c2 a9a8", 91);
+            addLine(f + " h0g2 b9c7 b0c2 i9i8", 90);
+            addLine(f + " h0g2 b9c7 b0c2 g6g5", 89);
+            addLine(f + " h0g2 b9c7 b0c2 c6c5", 87);
+            addLine(f + " h0g2 b9c7 b0c2 e6e5", 86);
+            addLine(f + " h0g2 b9c7 b0c2 " + otherAdv, 88);
+            addLine(f + " h0g2 b9c7 b0c2 d9e8", 84);
+            // 屏风马更深变化
+            addLine(f + " h0g2 h9g7 b0c2 a9a8 a0a1", 97);
+            addLine(f + " h0g2 h9g7 b0c2 a9a8 i0i1", 96);
+            addLine(f + " h0g2 h9g7 b0c2 i9i8 i0i1", 95);
+            addLine(f + " h0g2 h9g7 b0c2 g6g5 g3g4", 92);
+            addLine(f + " h0g2 h9g7 b0c2 c6c5 c3c4", 90);
+            addLine(f + " h0g2 h9g7 b0c2 e6e5 e3e4", 88);
+            addLine(f + " h0g2 h9g7 b0c2 " + otherAdv + " g3g4", 86);
 
-        // 仙人指路 -> 卒底炮
-        addSequence(initial, Color.BLACK,
-                move(6, 6, 5, 6, 80),    // 红兵七进一
-                move(2, 1, 4, 1, 95),    // 黑炮2进四（卒底炮）
-                // 红方可选：
-                move(7, 1, 5, 1, 90),    // 红炮二进四
-                move(9, 7, 7, 6, 85)     // 红马八进七
-        );
+            // 对顺炮/列手炮
+            addLine(f + " h2e2 h9g7 h0g2 b9c7", 92);
+            addLine(f + " h2e2 h9g7 h0g2 a9a8", 88);
+            addLine(f + " h2e2 h9g7 h0g2 g6g5", 86);
+            addLine(f + " h2e2 b9c7 h0g2 h9g7", 90);
+            addLine(f + " h2e2 b9c7 h0g2 i9i8", 84);
+            addLine(f + " h2e2 h9g7 b0c2 b9c7", 89);
+            addLine(f + " h2e2 b9c7 b0c2 h9g7", 87);
+            addLine(f + " b2e2 h9g7 b0c2 b9c7", 90);
+            addLine(f + " b2e2 h9g7 b0c2 a9a8", 86);
+            addLine(f + " b2e2 b9c7 b0c2 h9g7", 88);
+            addLine(f + " b2e2 b9c7 b0c2 i9i8", 84);
 
-        // 飞相 -> 飞象
-        addSequence(initial, Color.BLACK,
-                move(9, 6, 7, 4, 70),    // 红相七进五
-                move(0, 6, 2, 4, 75),    // 黑象七进五
-                // 红方可选：
-                move(9, 7, 7, 6, 80),    // 红马八进七
-                move(9, 1, 7, 2, 75),    // 红马二进三
-                move(6, 6, 5, 6, 70)     // 红兵七进一
-        );
+            // 对飞象
+            addLine(f + " g0e2 h9g7 b0c2 b9c7", 86);
+            addLine(f + " g0e2 h9g7 b0c2 a9a8", 84);
+            addLine(f + " g0e2 b9c7 h0g2 h9g7", 84);
+            addLine(f + " g0e2 h9g7 h0g2 b9c7", 85);
+            addLine(f + " c0e2 h9g7 b0c2 b9c7", 84);
+            addLine(f + " c0e2 b9c7 h0g2 h9g7", 82);
+            addLine(f + " c0e2 h9g7 b0c2 a9a8", 83);
 
-        // 中炮 -> 屏风马 -> 横车 -> 平车
-        addSequence(initial, Color.BLACK,
-                move(7, 1, 7, 4, 100),   // 红炮二平五
-                move(0, 7, 2, 6, 100),   // 黑马8进7
-                move(9, 0, 8, 0, 85),    // 红车九进一
-                // 黑方可选：
-                move(0, 0, 1, 0, 90),    // 黑车9进1
-                move(0, 8, 1, 8, 85),    // 黑车1进1
-                move(2, 1, 2, 4, 80)     // 黑炮2平5
-        );
+            // 对进卒
+            addLine(f + " g3g4 h9g7 h0g2 b9c7", 86);
+            addLine(f + " g3g4 b9c7 b0c2 h9g7", 84);
+            addLine(f + " c3c4 h9g7 b0c2 b9c7", 84);
+            addLine(f + " c3c4 b9c7 h0g2 h9g7", 82);
+            addLine(f + " e3e4 h9g7 h0g2 b9c7", 82);
+            addLine(f + " e3e4 b9c7 b0c2 h9g7", 80);
 
-        // 中炮对屏风马：红方五七炮
-        addSequence(initial, Color.BLACK,
-                move(7, 1, 7, 4, 100),   // 红炮二平五
-                move(0, 7, 2, 6, 100),   // 黑马8进7
-                move(9, 7, 7, 6, 95),    // 红马八进七
-                move(0, 1, 2, 2, 95),    // 黑马2进3
-                move(7, 7, 5, 7, 90),    // 红炮八进四（五七炮）
-                // 黑方可选：
-                move(3, 4, 4, 4, 85),    // 卒5进一
-                move(3, 6, 4, 6, 80)     // 卒7进一
-        );
+            // 对横车
+            addLine(f + " a0a1 h9g7 b0c2 b9c7", 82);
+            addLine(f + " a0a1 b9c7 h0g2 h9g7", 80);
+            addLine(f + " i0i1 b9c7 h0g2 h9g7", 82);
+            addLine(f + " i0i1 h9g7 b0c2 b9c7", 80);
 
-        // 仙人指路 -> 卒底炮 -> 马二进三
-        addSequence(initial, Color.BLACK,
-                move(6, 6, 5, 6, 80),    // 红兵七进一
-                move(2, 1, 4, 1, 95),    // 黑炮2进四
-                move(9, 1, 7, 2, 90),    // 红马二进三
-                // 黑方可选：
-                move(0, 1, 2, 2, 85),    // 黑马2进3
-                move(3, 6, 4, 6, 80)     // 卒7进一
-        );
+            // 对进炮
+            addLine(f + " b2b6 h9g7 h0g2 b9c7", 80);
+            addLine(f + " b2b6 b9c7 b0c2 h9g7", 78);
+            addLine(f + " h2h6 b9c7 b0c2 h9g7", 80);
+            addLine(f + " h2h6 h9g7 b0c2 b9c7", 78);
 
-        // 飞相局 -> 反宫马
-        addSequence(initial, Color.BLACK,
-                move(9, 6, 7, 4, 70),    // 红相七进五
-                move(0, 1, 2, 2, 90),    // 黑马2进3（反宫马）
-                // 红方可选：
-                move(9, 7, 7, 6, 85),    // 红马八进七
-                move(9, 1, 7, 2, 80),    // 红马二进三
-                move(6, 6, 5, 6, 75)     // 红兵七进一
-        );
+            // 对单提马/边马
+            addLine(f + " b0a2 h9g7 h0g2 b9c7", 78);
+            addLine(f + " h0i2 b9c7 b0c2 h9g7", 78);
 
-        // 中炮 -> 屏风马 -> 马八进七 -> 马二进三 -> 五八炮
-        addSequence(initial, Color.BLACK,
-                move(7, 1, 7, 4, 100),   // 红炮二平五
-                move(0, 7, 2, 6, 100),   // 黑马8进7
-                move(9, 7, 7, 6, 95),    // 红马八进七
-                move(0, 1, 2, 2, 95),    // 黑马2进3
-                move(7, 1, 5, 1, 90),    // 红炮二进四（五八炮）
-                // 黑方可选：
-                move(3, 4, 4, 4, 85),    // 卒5进一
-                move(3, 2, 4, 2, 80)     // 卒3进一
-        );
+            // 对士角
+            addLine(f + " d0e1 h9g7 b0c2 b9c7", 78);
+            addLine(f + " f0e1 b9c7 h0g2 h9g7", 78);
 
-        // 仙人指路 -> 卒底炮 -> 马八进七
-        addSequence(initial, Color.BLACK,
-                move(6, 6, 5, 6, 80),    // 红兵七进一
-                move(2, 1, 4, 1, 95),    // 黑炮2进四
-                move(9, 7, 7, 6, 90),    // 红马八进七
-                // 黑方可选：
-                move(0, 7, 2, 6, 85),    // 黑马8进7
-                move(0, 1, 2, 2, 80)     // 黑马2进3
-        );
+            // 中炮后续变例
+            addLine(f + " h0g2 h9g7 b0c2 a9a8 a0a1 e7f7", 84);
+            addLine(f + " h0g2 h9g7 b0c2 a9a8 a0a1 e7e8", 83);
+            addLine(f + " h0g2 h9g7 b0c2 a9a8 a0a1 " + otherAdv, 82);
+            addLine(f + " h0g2 h9g7 b0c2 i9i8 i0i1 g6g5", 84);
+            addLine(f + " h0g2 h9g7 b0c2 i9i8 i0i1 c6c5", 83);
+        }
+    }
 
-        // 仙人指路 -> 卒底炮 -> 马二进三 -> 兵三进一
-        addSequence(initial, Color.BLACK,
-                move(6, 2, 5, 2, 80),    // 红兵三进一
-                move(2, 7, 4, 7, 95),    // 黑炮8进四
-                move(9, 1, 7, 2, 90),    // 红马二进三
-                // 黑方可选：
-                move(0, 1, 2, 2, 85),    // 黑马2进3
-                move(0, 7, 2, 6, 80)     // 黑马8进7
-        );
+    /** 仙人指路（兵七进一/兵三进一） */
+    private void initPawnOpening() {
+        for (String f : new String[]{"g6g5", "c6c5"}) {
+            addLine(f + " b2b6 h9g7 b0c2 b9c7", 95);
+            addLine(f + " b2b6 h9g7 b0c2 a9a8", 90);
+            addLine(f + " b2b6 b9c7 b0c2 h9g7", 88);
+            addLine(f + " h2h6 b9c7 h0g2 h9g7", 92);
+            addLine(f + " h2h6 h9g7 b0c2 b9c7", 90);
+            addLine(f + " g3g4 h9g7 b0c2 b9c7", 90);
+            addLine(f + " g3g4 b9c7 h0g2 h9g7", 88);
+            addLine(f + " c3c4 b9c7 h0g2 h9g7", 88);
+            addLine(f + " c3c4 h9g7 b0c2 b9c7", 86);
+            addLine(f + " h0g2 h9g7 b0c2 b9c7", 92);
+            addLine(f + " h0g2 b9c7 b0c2 h9g7", 90);
+            addLine(f + " b0c2 b9c7 h0g2 h9g7", 90);
+            addLine(f + " b0c2 h9g7 h0g2 b9c7", 88);
+            addLine(f + " g0e2 h9g7 b0c2 b9c7", 86);
+            addLine(f + " c0e2 b9c7 h0g2 h9g7", 84);
+            addLine(f + " h2e2 h9g7 b0c2 b9c7", 88);
+            addLine(f + " b2e2 b9c7 h0g2 h9g7", 86);
+            addLine(f + " a0a1 h9g7 b0c2 b9c7", 82);
+            addLine(f + " i0i1 b9c7 h0g2 h9g7", 82);
+            addLine(f + " h0g2 h9g7 b0c2 a9a8", 88);
+            addLine(f + " b0c2 b9c7 h0g2 i9i8", 84);
+        }
+    }
 
-        // 中炮 -> 屏风马 -> 马八进七 -> 马二进三 -> 横车
-        addSequence(initial, Color.BLACK,
-                move(7, 1, 7, 4, 100),   // 红炮二平五
-                move(0, 7, 2, 6, 100),   // 黑马8进7
-                move(9, 7, 7, 6, 95),    // 红马八进七
-                move(0, 1, 2, 2, 95),    // 黑马2进3
-                move(9, 0, 8, 0, 90),    // 红车九进一
-                // 黑方可选：
-                move(0, 0, 1, 0, 85),    // 黑车9进1
-                move(2, 1, 2, 4, 80)     // 黑炮2平5
-        );
+    /** 飞相局（相七进五/相三进五） */
+    private void initElephantOpening() {
+        for (String f : new String[]{"g9e7", "c9e7"}) {
+            addLine(f + " h0g2 h9g7 b0c2 b9c7", 88);
+            addLine(f + " h0g2 b9c7 b0c2 h9g7", 86);
+            addLine(f + " b0c2 b9c7 h0g2 h9g7", 86);
+            addLine(f + " b0c2 h9g7 h0g2 b9c7", 84);
+            addLine(f + " h2e2 h9g7 b0c2 b9c7", 84);
+            addLine(f + " b2e2 b9c7 h0g2 h9g7", 82);
+            addLine(f + " g0e2 h9g7 b0c2 b9c7", 80);
+            addLine(f + " g0e2 h9g7 b0c2 a9a8", 78);
+            addLine(f + " g3g4 h9g7 b0c2 b9c7", 82);
+            addLine(f + " g3g4 b9c7 h0g2 h9g7", 80);
+            addLine(f + " c3c4 b9c7 h0g2 h9g7", 80);
+            addLine(f + " a0a1 h9g7 b0c2 b9c7", 78);
+            addLine(f + " i0i1 b9c7 h0g2 h9g7", 78);
+            addLine(f + " e3e4 h9g7 b0c2 b9c7", 76);
+            addLine(f + " h0g2 h9g7 b0c2 a9a8", 82);
+        }
+    }
 
-        // 中炮 -> 屏风马 -> 马八进七 -> 马二进三 -> 直车
-        addSequence(initial, Color.BLACK,
-                move(7, 1, 7, 4, 100),   // 红炮二平五
-                move(0, 7, 2, 6, 100),   // 黑马8进7
-                move(9, 7, 7, 6, 95),    // 红马八进七
-                move(0, 1, 2, 2, 95),    // 黑马2进3
-                move(9, 8, 8, 8, 90),    // 红车一进一
-                // 黑方可选：
-                move(0, 8, 1, 8, 85),    // 黑车1进1
-                move(2, 7, 2, 4, 80)     // 黑炮8平5
-        );
+    /** 起马局（马二进三/马八进七） */
+    private void initHorseOpening() {
+        addLine("h9g7 g3g4 b9c7 h0g2 a9a8", 86);
+        addLine("h9g7 g3g4 b9c7 h0g2 i9i8", 84);
+        addLine("h9g7 h0g2 b9c7 b0c2 a9a8", 88);
+        addLine("h9g7 h0g2 b9c7 b0c2 g6g5", 84);
+        addLine("h9g7 b0c2 b9c7 h0g2 a9a8", 86);
+        addLine("h9g7 b0c2 b9c7 h0g2 c6c5", 82);
+        addLine("h9g7 c3c4 b9c7 b0c2 a9a8", 80);
+        addLine("h9g7 h2e2 b9c7 b2b6 a9a8", 80);
+        addLine("h9g7 b2b6 b9c7 b0c2 a9a8", 78);
+        addLine("h9g7 g3g4 b9c7 b0c2 i9i8", 82);
+        addLine("b9c7 c3c4 h9g7 b0c2 i9i8", 86);
+        addLine("b9c7 c3c4 h9g7 b0c2 a9a8", 84);
+        addLine("b9c7 h0g2 h9g7 b0c2 i9i8", 88);
+        addLine("b9c7 h0g2 h9g7 b0c2 g6g5", 84);
+        addLine("b9c7 b0c2 h9g7 h0g2 i9i8", 86);
+        addLine("b9c7 b0c2 h9g7 h0g2 c6c5", 82);
+        addLine("b9c7 g3g4 h9g7 h0g2 i9i8", 80);
+        addLine("b9c7 h2e2 h9g7 b2b6 i9i8", 80);
+        addLine("b9c7 b2b6 h9g7 b0c2 i9i8", 78);
+        addLine("b9c7 g3g4 h9g7 b0c2 a9a8", 82);
+    }
 
-        // 中炮 -> 屏风马 -> 马八进七 -> 马二进三 -> 兵三进一
-        addSequence(initial, Color.BLACK,
-                 move(7, 1, 7, 4, 100),   // 红炮二平五
-                move(0, 7, 2, 6, 100),   // 黑马8进7
-                move(9, 7, 7, 6, 95),    // 红马八进七
-                move(0, 1, 2, 2, 95),    // 黑马2进3
-                move(6, 2, 5, 2, 90),    // 红兵三进一
-                // 黑方可选：
-                move(3, 6, 4, 6, 85),    // 卒7进一
-                move(3, 2, 4, 2, 80)     // 卒3进一
-        );
+    /** 过宫炮/仕角炮 */
+    private void initPalaceCannonOpening() {
+        for (String f : new String[]{"h7d7", "b7d7", "h7f7", "b7f7"}) {
+            addLine(f + " h0g2 h9g7 b0c2 a9a8", 88);
+            addLine(f + " h0g2 b9c7 b0c2 h9g7", 86);
+            addLine(f + " b0c2 b9c7 h0g2 h9g7", 86);
+            addLine(f + " h0g2 b9c7 b0c2 g6g5", 84);
+            addLine(f + " g3g4 h9g7 b0c2 b9c7", 82);
+            addLine(f + " c3c4 b9c7 h0g2 h9g7", 82);
+            addLine(f + " h2e2 h9g7 b0c2 b9c7", 80);
+            addLine(f + " b2e2 b9c7 h0g2 h9g7", 80);
+            addLine(f + " a0a1 h9g7 b0c2 b9c7", 78);
+            addLine(f + " i0i1 b9c7 h0g2 h9g7", 78);
+        }
+    }
 
-        // 中炮 -> 屏风马 -> 马八进七 -> 马二进三 -> 兵七进一
-        addSequence(initial, Color.BLACK,
-                move(7, 1, 7, 4, 100),   // 红炮二平五
-                move(0, 7, 2, 6, 100),   // 黑马8进7
-                move(9, 7, 7, 6, 95),    // 红马八进七
-                move(0, 1, 2, 2, 95),    // 黑马2进3
-                move(6, 6, 5, 6, 90),    // 红兵七进一
-                // 黑方可选：
-                move(3, 6, 4, 6, 85),    // 卒7进一
-                move(3, 4, 4, 4, 80)     // 卒5进一
-        );
+    /** 横车局（车九进一/车一进一） */
+    private void initSideRookOpening() {
+        for (String f : new String[]{"a9a8", "i9i8"}) {
+            boolean left = f.equals("a9a8");
+            String side = left ? "a8b8" : "i8h8";
+            String side2 = left ? "a8f8" : "i8d8";
+            addLine(f + " h0g2 h9g7 b0c2 " + side, 84);
+            addLine(f + " h0g2 h9g7 b0c2 " + side2, 82);
+            addLine(f + " b0c2 b9c7 h0g2 " + side, 82);
+            addLine(f + " g3g4 h9g7 b0c2 " + side, 80);
+            addLine(f + " c3c4 b9c7 h0g2 " + side, 80);
+            addLine(f + " h2e2 h9g7 b0c2 " + side, 78);
+            addLine(f + " h0g2 h9g7 b0c2 " + side + (left ? " a0a1" : " i0i1"), 86);
+        }
+    }
 
-        // 飞相 -> 飞象 -> 马八进七 -> 马二进三
-        addSequence(initial, Color.BLACK,
-                move(9, 6, 7, 4, 70),    // 红相七进五
-                move(0, 6, 2, 4, 75),    // 黑象七进五
-                move(9, 7, 7, 6, 85),    // 红马八进七
-                move(0, 1, 2, 2, 85),    // 黑马2进3
-                // 红方可选：
-                move(9, 1, 7, 2, 80),    // 红马二进三
-                move(6, 6, 5, 6, 75)     // 红兵七进一
-        );
+    /** 进兵局（兵一/九/五进一） */
+    private void initPawnAdvanceOpening() {
+        for (String f : new String[]{"a6a5", "i6i5", "e6e5"}) {
+            addLine(f + " h0g2 h9g7 b0c2 a9a8", 78);
+            addLine(f + " b0c2 b9c7 h0g2 h9g7", 78);
+            addLine(f + " h2e2 h9g7 b0c2 b9c7", 76);
+            addLine(f + " g3g4 h9g7 b0c2 b9c7", 76);
+            addLine(f + " c3c4 b9c7 h0g2 h9g7", 76);
+        }
+    }
 
-        // 飞相 -> 飞象 -> 马八进七 -> 马二进三 -> 兵三进一
-        addSequence(initial, Color.BLACK,
-                move(9, 6, 7, 4, 70),    // 红相七进五
-                move(0, 6, 2, 4, 75),    // 黑象七进五
-                move(9, 7, 7, 6, 85),    // 红马八进七
-                move(0, 1, 2, 2, 85),    // 黑马2进3
-                move(9, 1, 7, 2, 80),    // 红马二进三
-                // 黑方可选：
-                move(0, 7, 2, 6, 75),    // 黑马8进7
-                move(3, 2, 4, 2, 70)     // 卒3进一
-        );
-
-        // 仙人指路 -> 卒底炮 -> 马八进七 -> 马二进三
-        addSequence(initial, Color.BLACK,
-                move(6, 6, 5, 6, 80),    // 红兵七进一
-                move(2, 1, 4, 1, 95),    // 黑炮2进四
-                move(9, 7, 7, 6, 90),    // 红马八进七
-                move(0, 1, 2, 2, 85),    // 黑马2进3
-                // 红方可选：
-                move(9, 1, 7, 2, 80),    // 红马二进三
-                move(7, 1, 5, 1, 75)     // 红炮二进四
-        );
-
-        // 仙人指路 -> 卒底炮 -> 马二进三 -> 兵七进一
-        addSequence(initial, Color.BLACK,
-                move(6, 2, 5, 2, 80),    // 红兵三进一
-                move(2, 7, 4, 7, 95),    // 黑炮8进四
-                move(9, 1, 7, 2, 90),    // 红马二进三
-                move(0, 7, 2, 6, 85),    // 黑马8进7
-                // 红方可选：
-                move(6, 6, 5, 6, 80),    // 红兵七进一
-                move(9, 7, 7, 6, 75)     // 红马八进七
-        );
-
-        // 中炮 -> 屏风马 -> 马八进七 -> 马二进三 -> 炮二平七
-        addSequence(initial, Color.BLACK,
-                move(7, 1, 7, 4, 100),   // 红炮二平五
-                move(0, 7, 2, 6, 100),   // 黑马8进7
-                move(9, 7, 7, 6, 95),    // 红马八进七
-                move(0, 1, 2, 2, 95),    // 黑马2进3
-                move(7, 1, 7, 7, 90),    // 红炮二平八
-                // 黑方可选：
-                move(3, 6, 4, 6, 85),    // 卒7进一
-                move(3, 4, 4, 4, 80)     // 卒5进一
-        );
-
-        // 中炮 -> 屏风马 -> 马八进七 -> 马二进三 -> 炮二平六（过宫炮）
-        addSequence(initial, Color.BLACK,
-                move(7, 1, 7, 4, 100),   // 红炮二平五
-                move(0, 7, 2, 6, 100),   // 黑马8进7
-                move(9, 7, 7, 6, 95),    // 红马八进七
-                move(0, 1, 2, 2, 95),    // 黑马2进3
-                move(7, 1, 7, 6, 90),    // 红炮二平六（过宫炮）
-                // 黑方可选：
-                move(3, 6, 4, 6, 85),    // 卒7进一
-                move(0, 0, 1, 0, 80)     // 黑车9进1
-        );
-
-        // 中炮 -> 屏风马 -> 马八进七 -> 马二进三 -> 车九平四
-        addSequence(initial, Color.BLACK,
-                move(7, 1, 7, 4, 100),   // 红炮二平五
-                move(0, 7, 2, 6, 100),   // 黑马8进7
-                move(9, 7, 7, 6, 95),    // 红马八进七
-                move(0, 1, 2, 2, 95),    // 黑马2进3
-                move(9, 0, 8, 0, 90),    // 红车九进一
-                move(8, 0, 8, 4, 85),    // 红车九平五（车九平四不对，是平到五路）
-                // 黑方可选：
-                move(0, 0, 1, 0, 80),    // 黑车9进1
-                move(2, 1, 2, 4, 75)     // 黑炮2平5
-        );
+    /** 仕角与边马开局 */
+    private void initAdvisorAndEdgeOpening() {
+        for (String f : new String[]{"d9e8", "f9e8"}) {
+            addLine(f + " h0g2 h9g7 b0c2 b9c7", 74);
+            addLine(f + " b0c2 b9c7 h0g2 h9g7", 74);
+            addLine(f + " h2e2 h9g7 b0c2 b9c7", 72);
+            addLine(f + " g3g4 h9g7 b0c2 b9c7", 72);
+        }
+        for (String f : new String[]{"b9a7", "h9i7"}) {
+            addLine(f + " h0g2 b7e7 b0c2 a9a8", 70);
+            addLine(f + " b0c2 h7e7 h0g2 i9i8", 70);
+            addLine(f + " g3g4 b7e7 h0g2 a9a8", 68);
+        }
     }
 
     // ===================== 辅助方法 =====================
 
-    private void addMoves(Board board, Color side, BookMove... moves) {
-        long hash = computeHash(board, side);
-        for (BookMove m : moves) {
-            book.computeIfAbsent(hash, k -> new ArrayList<>()).add(m);
-        }
-    }
+    /** 从初始局面模拟一条开局线路；遇到非法着法即截断该线路 */
+    private void addLine(String line, int score) {
+        Board board = new Board();
+        board.init();
+        Color side = Color.RED;
+        String[] tokens = line.trim().split("\\s+");
 
-    /** 模拟开局序列，为每个局面添加后续着法 */
-    private void addSequence(Board start, Color firstToMove, BookMove... moves) {
-        Board board = start.copy();
-        Color side = firstToMove;
-
-        for (BookMove m : moves) {
-            long hash = computeHash(board, side);
-            book.computeIfAbsent(hash, k -> new ArrayList<>()).add(m);
-
-            // 模拟走子
-            Piece piece = board.get(m.fromRow, m.fromCol);
-            if (piece != null) {
-                board.set(m.toRow, m.toCol, piece);
-                board.set(m.fromRow, m.fromCol, null);
+        for (String token : tokens) {
+            if (token.length() != 4) {
+                rejectedLines++;
+                return;
             }
-            side = (side == Color.RED) ? Color.BLACK : Color.RED;
+            int fc = token.charAt(0) - 'a';
+            int fr = token.charAt(1) - '0';
+            int tc = token.charAt(2) - 'a';
+            int tr = token.charAt(3) - '0';
+            Move move = validateMove(board, side, fr, fc, tr, tc);
+            if (move == null) {
+                rejectedLines++;
+                return;
+            }
+            long hash = Zobrist.hash(board, side);
+            putMove(hash, new BookMove(fr, fc, tr, tc, score), board, side);
+            move.execute(board);
+            side = side.opposite();
         }
     }
 
-    private static BookMove move(int fromRow, int fromCol, int toRow, int toCol, int score) {
-        return new BookMove(fromRow, fromCol, toRow, toCol, score);
-    }
-
-    private void addBookMove(long hash, int fromRow, int fromCol, int toRow, int toCol) {
-        book.computeIfAbsent(hash, k -> new ArrayList<>()).add(new BookMove(fromRow, fromCol, toRow, toCol, 50));
+    private void putMove(long hash, BookMove bm, Board board, Color side) {
+        List<BookMove> list = book.computeIfAbsent(hash, k -> new ArrayList<>());
+        for (int i = 0; i < list.size(); i++) {
+            BookMove existing = list.get(i);
+            if (existing.fromRow == bm.fromRow && existing.fromCol == bm.fromCol
+                    && existing.toRow == bm.toRow && existing.toCol == bm.toCol) {
+                if (bm.score > existing.score) {
+                    list.set(i, bm);
+                }
+                return;
+            }
+        }
+        list.add(bm);
+        samples.add(new BookSample(FenCodec.format(board, side),
+                bm.fromRow, bm.fromCol, bm.toRow, bm.toCol));
     }
 
     private static class BookMove {
@@ -441,5 +361,49 @@ public class OpeningBook {
             this.toCol = toCol;
             this.score = score;
         }
+    }
+
+    /** 供测试校验库内所有着法合法性的样本 */
+    static final class BookSample {
+        final String fen;
+        final int fromRow, fromCol, toRow, toCol;
+
+        BookSample(String fen, int fromRow, int fromCol, int toRow, int toCol) {
+            this.fen = fen;
+            this.fromRow = fromRow;
+            this.fromCol = fromCol;
+            this.toRow = toRow;
+            this.toCol = toCol;
+        }
+    }
+
+    // ===================== 测试辅助（包可见） =====================
+
+    int getEntryCount() {
+        int count = 0;
+        for (List<BookMove> list : book.values()) count += list.size();
+        return count;
+    }
+
+    int getPositionCount() {
+        return book.size();
+    }
+
+    int getRejectedLineCount() {
+        return rejectedLines;
+    }
+
+    List<BookSample> getSamples() {
+        return samples;
+    }
+
+    void clearForTest() {
+        book.clear();
+        samples.clear();
+        rejectedLines = 0;
+    }
+
+    void putForTest(Board board, Color side, int fr, int fc, int tr, int tc) {
+        putMove(Zobrist.hash(board, side), new BookMove(fr, fc, tr, tc, 999), board, side);
     }
 }

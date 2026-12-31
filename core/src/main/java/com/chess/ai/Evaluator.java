@@ -182,9 +182,11 @@ public class Evaluator {
         redScore   += cannonThreats(board, Color.RED);
         blackScore += cannonThreats(board, Color.BLACK);
 
-        // 6. 将军威胁（将军方加分，被将军方减分）
-        if (MoveValidator.isCheck(board, Color.BLACK)) redScore   += 80;
-        if (MoveValidator.isCheck(board, Color.RED))   blackScore += 80;
+        // 6. 将军威胁（将军方加分，被将军方减分）— 每方只检测一次并复用
+        boolean redInCheck = MoveValidator.isCheck(board, Color.RED);
+        boolean blackInCheck = MoveValidator.isCheck(board, Color.BLACK);
+        if (blackInCheck) redScore   += 80;
+        if (redInCheck)   blackScore += 80;
 
         // 7. 残局调整
         int endgameAdj = endgameAdjustment(board, rMat + bMat);
@@ -194,11 +196,11 @@ public class Evaluator {
         // 8. 局势：将帅对面/将军
         if (MoveValidator.isKingsFacing(board)) {
             // 将帅对面：红方被将（黑方威胁更大）
-            if (MoveValidator.isCheck(board, Color.RED))   redScore   -= 100;
-            if (MoveValidator.isCheck(board, Color.BLACK)) blackScore -= 100;
+            if (redInCheck)   redScore   -= 100;
+            if (blackInCheck) blackScore -= 100;
         }
-        if (MoveValidator.isCheck(board, Color.RED))   redScore   -= 60;
-        if (MoveValidator.isCheck(board, Color.BLACK)) blackScore -= 60;
+        if (redInCheck)   redScore   -= 60;
+        if (blackInCheck) blackScore -= 60;
 
         return redScore - blackScore;
     }

@@ -173,7 +173,11 @@ public class ChessWebBridge {
             Board board = FenCodec.parse(fen);
             Color color = colorIndex == 0 ? Color.RED : Color.BLACK;
             Difficulty d = toDifficulty(difficultyIndex);
-            Move move = new ChessAI(d).getBestMove(board, color);
+            ChessAI ai = new ChessAI(d);
+            // Web 端与桌面端共用 Difficulty 配置，按难度使用更短的时限
+            ai.setHardTimeLimitMs(d.webHardTimeLimitMs);
+            ai.setSoftTimeLimitMs(d.webSoftTimeLimitMs);
+            Move move = ai.getBestMove(board, color);
             if (move == null) return "{}";
             return "{\"fromRow\":" + move.fromRow
                     + ",\"fromCol\":" + move.fromCol

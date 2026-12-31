@@ -218,7 +218,7 @@ public class MoveValidator {
         return filtered;
     }
 
-    // === 检测是否将军 ===
+    // === 检测是否将军（从将帅位置反向扫描攻击源） ===
     public static boolean isCheck(Board board, Color color) {
         Piece king = null;
         outer:
@@ -233,16 +233,70 @@ public class MoveValidator {
         }
         if (king == null) return true; // 将帅被吃了
 
-        // 将帅对面视为被将军
-        if (isKingsFacing(board)) return true;
+        Color enemy = color.opposite();
+        int kr = king.row;
+        int kc = king.col;
 
-        Color enemy = (color == Color.RED) ? Color.BLACK : Color.RED;
-        for (Piece p : board.getAllPieces(enemy)) {
-            List<Move> moves = getLegalMoves(board, p);
-            for (Move m : moves) {
-                if (m.toRow == king.row && m.toCol == king.col) return true;
+        // 1. 直线：车（第一个棋子）、炮（第二个棋子）、将帅对面（第一个棋子为敌方将帅）
+        int[][] dirs = {{0, 1}, {0, -1}, {1, 0}, {-1, 0}};
+        for (int[] d : dirs) {
+            int r = kr + d[0];
+            int c = kc + d[1];
+            int seen = 0;
+            boolean vertical = d[0] != 0;
+            while (r >= 0 && r < Board.ROWS && c >= 0 && c < Board.COLS) {
+                Piece p = board.get(r, c);
+                if (p != null) {
+                    if (seen == 0) {
+                        if (p.color == enemy && p.type == PieceType.CHARIOT) return true;
+                        if (vertical && p.color == enemy && p.type == PieceType.KING) return true;
+                        seen = 1;
+                    } else {
+                        if (p.color == enemy && p.type == PieceType.CANNON) return true;
+                        break;
+                    }
+                }
+                r += d[0];
+                c += d[1];
             }
         }
+
+        // 2. 马：检查 8 个可能攻击将帅的马位及对应马腿
+        int[][] horseOffsets = {{-2, -1}, {-2, 1}, {-1, -2}, {-1, 2},
+                {1, -2}, {1, 2}, {2, -1}, {2, 1}};
+        for (int[] o : horseOffsets) {
+            int hr = kr + o[0];
+            int hc = kc + o[1];
+            if (hr < 0 || hr >= Board.ROWS || hc < 0 || hc >= Board.COLS) continue;
+            Piece p = board.get(hr, hc);
+            if (p == null || p.color != enemy || p.type != PieceType.HORSE) continue;
+            int legRow = hr;
+            int legCol = hc;
+            if (Math.abs(o[0]) == 2) {
+                legRow = hr + (kr - hr) / 2;
+            } else {
+                legCol = hc + (kc - hc) / 2;
+            }
+            if (board.get(legRow, legCol) == null) return true;
+        }
+
+        // 3. 兵/卒：正面与过河后的左右
+        int enemyForward = enemy == Color.RED ? -1 : 1;
+        int pawnRow = kr - enemyForward;
+        if (pawnRow >= 0 && pawnRow < Board.ROWS) {
+            Piece p = board.get(pawnRow, kc);
+            if (p != null && p.color == enemy && p.type == PieceType.PAWN) return true;
+        }
+        if (inRiver(enemy, kr)) {
+            for (int dc : new int[]{-1, 1}) {
+                int pc = kc + dc;
+                if (pc < 0 || pc >= Board.COLS) continue;
+                Piece p = board.get(kr, pc);
+                if (p != null && p.color == enemy && p.type == PieceType.PAWN) return true;
+            }
+        }
+
+        // 士、象无法攻击到对方九宫内的将帅，无需检测
         return false;
     }
 
@@ -250,7 +304,11 @@ public class MoveValidator {
     public static List<Move> getAllLegalMoves(Board board, Color color) {
         List<Move> allMoves = new ArrayList<>();
         for (Piece p : board.getAllPieces(color)) {
-            allMoves.addAll(getLegalMoves(board, p));
+            List<Move> moves = getLegalMoves(board, p);
+            for (Move m : moves) {
+                m.captured = board.get(m.toRow, m.toCol);
+            }
+            allMoves.addAll(moves);
         }
         return filterMovesCausingOwnCheck(board, allMoves);
     }
