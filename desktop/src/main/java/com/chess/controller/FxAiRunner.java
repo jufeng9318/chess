@@ -2,6 +2,9 @@ package com.chess.controller;
 
 import com.chess.ai.ChessEngine;
 import com.chess.ai.Difficulty;
+import com.chess.engine.ElephantEyeEngine;
+import com.chess.engine.EngineSettings;
+import com.chess.engine.ExternalOrInternalEngine;
 import com.chess.engine.ParallelOurEngine;
 import com.chess.game.AiRunner;
 import com.chess.model.Board;
@@ -11,6 +14,7 @@ import javafx.application.Platform;
 
 /**
  * 桌面端 AI 调度：后台线程搜索，结果通过 Platform.runLater 回到 JavaFX 线程。
+ * 启用外部引擎且难度为 HARD 时优先使用外部引擎，不可用时自动回退内置引擎。
  */
 public class FxAiRunner implements AiRunner {
     private ChessEngine engine;
@@ -19,10 +23,9 @@ public class FxAiRunner implements AiRunner {
 
     @Override
     public void requestMove(Board boardCopy, Color color, Difficulty difficulty, MoveCallback callback) {
-        // 复用同一引擎以保留置换表；难度变化或已被 cancel 时重建
         if (engine == null || engineDifficulty != difficulty) {
             if (engine != null) engine.shutdown();
-            engine = new ParallelOurEngine(difficulty);
+            engine = createEngine(difficulty);
             engineDifficulty = difficulty;
         }
         final ChessEngine currentEngine = engine;
@@ -39,6 +42,18 @@ public class FxAiRunner implements AiRunner {
         t.setDaemon(true);
         worker = t;
         t.start();
+    }
+
+    private ChessEngine createEngine(Difficulty difficulty) {
+        ChessEngine internal = new ParallelOurEngine(difficulty);
+        if (difficulty == Difficulty.HARD
+                && EngineSettings.isExternalEnabled()
+                && !EngineSettings.getEnginePath().isEmpty()) {
+            ChessEngine external = new ElephantEyeEngine(
+                    EngineSettings.getEnginePath(), EngineSettings.getEngineDepth());
+            return new ExternalOrInternalEngine(external, internal);
+        }
+        return internal;
     }
 
     @Override

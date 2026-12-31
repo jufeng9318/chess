@@ -2,10 +2,14 @@ package com.chess.web;
 
 import com.chess.ai.ChessAI;
 import com.chess.ai.Difficulty;
+import com.chess.ai.RecordAnalysis;
 import com.chess.game.AiRunner;
 import com.chess.game.GameListener;
+import com.chess.game.GameRecord;
 import com.chess.game.GameSession;
 import com.chess.game.GameState;
+import com.chess.game.MoveRecord;
+import com.chess.game.PlyAnalysis;
 import com.chess.model.Board;
 import com.chess.model.Color;
 import com.chess.model.FenCodec;
@@ -171,6 +175,121 @@ public class ChessWebBridge {
         } catch (Exception e) {
             return "{}";
         }
+    }
+
+    // === 棋谱 / FEN / 复盘 / 分析导出 ===
+
+    @JSExport
+    public static String chessExportRecord() {
+        ensureSession();
+        return session.exportRecord().toJson();
+    }
+
+    @JSExport
+    public static String chessLoadRecord(String json) {
+        ensureSession();
+        try {
+            GameRecord record = GameRecord.fromJson(json);
+            session.loadRecord(record);
+            return stateJson();
+        } catch (Exception e) {
+            return errorJson(e.getMessage());
+        }
+    }
+
+    @JSExport
+    public static String chessImportFen(String fen) {
+        ensureSession();
+        try {
+            session.loadPosition(fen);
+            return stateJson();
+        } catch (Exception e) {
+            return errorJson(e.getMessage());
+        }
+    }
+
+    @JSExport
+    public static String chessExportFen() {
+        ensureSession();
+        return FenCodec.format(session.getBoard(), session.getCurrentTurn());
+    }
+
+    private static void ensureSession() {
+        if (session == null) chessNewGame(1);
+    }
+
+    /** 根据棋谱与步数生成只读复盘局面 JSON */
+    @JSExport
+    public static String chessReplayState(String recordJson, int ply) {
+        try {
+            GameRecord record = GameRecord.fromJson(recordJson);
+            int clamped = Math.max(0, Math.min(ply, record.moves.size()));
+            Board board = record.boardAtPly(clamped);
+            Color turn = record.sideAtPly(clamped);
+            StringBuilder sb = new StringBuilder();
+            sb.append("{\"ply\":").append(clamped);
+            sb.append(",\"turn\":\"").append(turn.name()).append('"');
+            sb.append(",\"fen\":\"").append(escape(FenCodec.format(board, turn))).append('"');
+            sb.append(",\"inCheck\":").append(MoveValidator.isCheck(board, turn));
+            sb.append(",\"selected\":null,\"validMoves\":[],\"pieces\":");
+            appendPieces(sb, board);
+            sb.append(",\"lastMove\":");
+            if (clamped == 0) {
+                sb.append("null");
+            } else {
+                MoveRecord m = record.moves.get(clamped - 1);
+                sb.append("{\"fromRow\":").append(m.fromRow)
+                        .append(",\"fromCol\":").append(m.fromCol)
+                        .append(",\"toRow\":").append(m.toRow)
+                        .append(",\"toCol\":").append(m.toCol).append('}');
+            }
+            sb.append('}');
+            return sb.toString();
+        } catch (Exception e) {
+            return "{}";
+        }
+    }
+
+    /** 分析棋谱第 plyIndex 步（0-based），返回分析结果 JSON */
+    @JSExport
+    public static String chessAnalyzePly(String recordJson, int plyIndex) {
+        try {
+            GameRecord record = GameRecord.fromJson(recordJson);
+            if (plyIndex < 0 || plyIndex >= record.moves.size()) return "{}";
+            PlyAnalysis pa = RecordAnalysis.analyzePly(record, plyIndex);
+            return "{\"ply\":" + pa.ply
+                    + ",\"bestScore\":" + pa.bestScore
+                    + ",\"actualScore\":" + pa.actualScore
+                    + ",\"redScore\":" + pa.redScore
+                    + ",\"loss\":" + pa.loss
+                    + ",\"classification\":\"" + pa.classification + "\""
+                    + ",\"bestNotation\":\"" + escape(pa.bestNotation) + "\"}";
+        } catch (Exception e) {
+            return "{}";
+        }
+    }
+
+    private static void appendPieces(StringBuilder sb, Board board) {
+        sb.append('[');
+        boolean first = true;
+        for (int r = 0; r < Board.ROWS; r++) {
+            for (int c = 0; c < Board.COLS; c++) {
+                Piece p = board.get(r, c);
+                if (p == null) continue;
+                if (!first) sb.append(',');
+                first = false;
+                sb.append("{\"row\":").append(r)
+                        .append(",\"col\":").append(c)
+                        .append(",\"color\":\"").append(p.color.name()).append('"')
+                        .append(",\"type\":\"").append(p.type.name()).append('"')
+                        .append(",\"char\":\"").append(escape(p.getChar())).append("\"}");
+            }
+        }
+        sb.append(']');
+    }
+
+    private static String errorJson(String message) {
+        return "{\"error\":\"" + escape(message == null ? "未知错误" : message) + "\"}";
     }
 
     private static Difficulty toDifficulty(int idx) {

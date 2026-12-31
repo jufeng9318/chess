@@ -37,6 +37,10 @@ public class GameSession {
     private final List<Color> moveColorHistory = new ArrayList<>();
     private int halfMoveClock = 0;
 
+    // === 棋谱 ===
+    private String initialFen;
+    private String result = GameRecord.RESULT_UNFINISHED;
+
     public GameSession(AiRunner aiRunner, Difficulty difficulty) {
         this.aiRunner = aiRunner;
         this.difficulty = difficulty;
@@ -44,6 +48,7 @@ public class GameSession {
         this.board.init();
         this.state = GameState.PLAYER_TURN;
         this.currentTurn = Color.RED;
+        this.initialFen = FenCodec.format(board, Color.RED);
         resetHistory();
     }
 
@@ -190,6 +195,7 @@ public class GameSession {
 
     private void onGameOver(Color winner) {
         state = GameState.GAME_OVER;
+        result = winner == Color.RED ? GameRecord.RESULT_RED_WIN : GameRecord.RESULT_BLACK_WIN;
         String msg = (winner == playerColor)
                 ? "恭喜！你赢了！" : "AI 获胜！再来一局？";
         if (listener != null) listener.onGameOver(msg);
@@ -203,7 +209,7 @@ public class GameSession {
         moveCheckHistory.clear();
         moveColorHistory.clear();
         halfMoveClock = 0;
-        positionHistory.add(PositionKey.compute(board, Color.RED));
+        positionHistory.add(PositionKey.compute(board, currentTurn));
         halfMoveClockHistory.add(0);
     }
 
@@ -238,15 +244,19 @@ public class GameSession {
         }
 
         if (count >= 3) {
-            if (findPerpetualChecker(first, last) != null) {
+            Color offender = findPerpetualChecker(first, last);
+            if (offender != null) {
+                result = offender == Color.RED ? GameRecord.RESULT_BLACK_WIN : GameRecord.RESULT_RED_WIN;
                 endGame("长将判负！");
             } else {
+                result = GameRecord.RESULT_DRAW;
                 endGame("三次重复局面，和棋！");
             }
             return true;
         }
 
         if (halfMoveClock >= 120) {
+            result = GameRecord.RESULT_DRAW;
             endGame("60 回合自然限着，和棋！");
             return true;
         }
@@ -288,12 +298,14 @@ public class GameSession {
     /** 玩家认输：仅在玩家回合且对局未结束时生效 */
     public void resign() {
         if (state != GameState.PLAYER_TURN || currentTurn != playerColor) return;
+        result = playerColor == Color.RED ? GameRecord.RESULT_BLACK_WIN : GameRecord.RESULT_RED_WIN;
         endGame("你已认输，AI 获胜！");
     }
 
     /** 双方同意和棋：仅在玩家回合且对局未结束时生效 */
     public void agreeDraw() {
         if (state != GameState.PLAYER_TURN || currentTurn != playerColor) return;
+        result = GameRecord.RESULT_DRAW;
         endGame("双方同意和棋！");
     }
 
@@ -309,6 +321,8 @@ public class GameSession {
         this.validMoves = new ArrayList<>();
         this.moveHistory.clear();
         this.canUndo = false;
+        this.initialFen = FenCodec.format(board, Color.RED);
+        this.result = GameRecord.RESULT_UNFINISHED;
         resetHistory();
         notifyBoardChanged();
         notifySelection();
@@ -370,6 +384,136 @@ public class GameSession {
 
     private void notifyStatus(String status) {
         if (listener != null) listener.onStatusChanged(status);
+    }
+
+    // === 棋谱与历史 ===
+
+    /** 已走着法历史（副本） */
+    public List<Move> getMoveHistory() {
+        return new ArrayList<>(moveHistory);
+    }
+
+    public String getInitialFen() {
+        return initialFen;
+    }
+
+    public String getResult() {
+        return result;
+    }
+
+    /** 导出当前对局棋谱（含中文记谱与结果） */
+    public GameRecord exportRecord() {
+        GameRecord record = new GameRecord();
+        record.version = GameRecord.VERSION;
+        record.initialFen = initialFen;
+        record.difficulty = difficulty.name();
+        record.result = result;
+        record.createdAt = java.time.Instant.now().toString();
+
+        Board replay = FenCodec.parse(initialFen);
+        for (Move m : moveHistory) {
+            String notation = ChineseNotation.describe(replay, m);
+            String captured = m.captured != null ? m.captured.getChar() : null;
+            record.moves.add(new MoveRecord(m.fromRow, m.fromCol, m.toRow, m.toCol, notation, captured));
+            Piece piece = replay.get(m.fromRow, m.fromCol);
+            if (piece != null) {
+                new Move(piece, m.toRow, m.toCol).execute(replay);
+            }
+        }
+        return record;
+    }
+
+    /** 从棋谱恢复对局；校验失败抛出 IllegalArgumentException 且不改变当前对局 */
+    public void loadRecord(GameRecord record) {
+        if (record == null) throw new IllegalArgumentException("棋谱为空");
+        record.validate();
+
+        aiGeneration++;
+        aiRunner.cancel();
+
+        Board parsed = FenCodec.parse(record.initialFen);
+        Color side = FenCodec.parseSide(sideField(record.initialFen));
+        this.difficulty = parseDifficulty(record.difficulty);
+        this.initialFen = record.initialFen;
+        this.result = record.result;
+        this.board = parsed;
+        this.currentTurn = side;
+        this.state = GameState.PLAYER_TURN;
+        this.selectedPiece = null;
+        this.validMoves = new ArrayList<>();
+        this.moveHistory.clear();
+        this.canUndo = false;
+        resetHistory();
+
+        for (MoveRecord mr : record.moves) {
+            Piece piece = board.get(mr.fromRow, mr.fromCol);
+            Move move = new Move(piece, mr.toRow, mr.toCol);
+            move.execute(board);
+            moveHistory.add(move);
+            recordPositionAfterMove(move, side);
+            side = side.opposite();
+        }
+        this.currentTurn = side;
+        this.canUndo = !moveHistory.isEmpty();
+
+        if (!GameRecord.RESULT_UNFINISHED.equals(record.result)) {
+            this.state = GameState.GAME_OVER;
+        } else if (currentTurn != playerColor) {
+            this.state = GameState.AI_THINKING;
+        } else {
+            this.state = GameState.PLAYER_TURN;
+        }
+
+        notifyBoardChanged();
+        notifySelection();
+        if (state == GameState.AI_THINKING) {
+            notifyStatus("AI思考中...");
+            startAIThinking();
+        } else if (state == GameState.GAME_OVER) {
+            notifyStatus("游戏结束");
+        } else {
+            notifyStatus(currentTurn == Color.RED ? "红方回合" : "黑方回合");
+        }
+    }
+
+    /** 从 FEN 载入局面并开始新对局；非法 FEN 抛出 IllegalArgumentException */
+    public void loadPosition(String fen) {
+        Board parsed = FenCodec.parse(fen);
+        Color side = FenCodec.parseSide(sideField(fen));
+
+        aiGeneration++;
+        aiRunner.cancel();
+
+        this.board = parsed;
+        this.initialFen = FenCodec.format(parsed, side);
+        this.currentTurn = side;
+        this.selectedPiece = null;
+        this.validMoves = new ArrayList<>();
+        this.moveHistory.clear();
+        this.canUndo = false;
+        this.result = GameRecord.RESULT_UNFINISHED;
+        resetHistory();
+
+        this.state = (side == playerColor) ? GameState.PLAYER_TURN : GameState.AI_THINKING;
+        notifyBoardChanged();
+        notifySelection();
+        if (state == GameState.AI_THINKING) {
+            notifyStatus("AI思考中...");
+            startAIThinking();
+        } else {
+            notifyStatus("红方回合");
+        }
+    }
+
+    private static String sideField(String fen) {
+        String[] parts = fen.trim().split("\\s+");
+        return parts.length > 1 ? parts[1] : "r";
+    }
+
+    private static Difficulty parseDifficulty(String name) {
+        if ("EASY".equals(name)) return Difficulty.EASY;
+        if ("HARD".equals(name) || "EXTERNAL".equals(name)) return Difficulty.HARD;
+        return Difficulty.MEDIUM;
     }
 
     public GameState getState()        { return state; }

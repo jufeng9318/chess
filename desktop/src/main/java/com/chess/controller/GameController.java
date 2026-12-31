@@ -2,9 +2,12 @@ package com.chess.controller;
 
 import com.chess.ai.Difficulty;
 import com.chess.game.GameListener;
+import com.chess.game.GameRecord;
 import com.chess.game.GameSession;
 import com.chess.game.GameState;
+import com.chess.model.Board;
 import com.chess.model.Color;
+import com.chess.model.FenCodec;
 import com.chess.model.Move;
 import com.chess.model.Piece;
 import com.chess.view.BoardCanvas;
@@ -12,6 +15,7 @@ import javafx.application.Platform;
 import javafx.scene.control.Alert;
 
 import java.util.List;
+import java.util.function.Consumer;
 
 /**
  * 桌面端适配器：把 {@link GameSession} 的状态回调映射到 JavaFX 界面。
@@ -25,17 +29,33 @@ public class GameController implements GameListener {
 
     private final BoardCanvas canvas;
     private final GameSession session;
+    private final FxAiRunner aiRunner;
     private StatusListener statusListener;
+    private Runnable boardChangeListener;
+    private Consumer<String> gameOverListener;
 
     public GameController(BoardCanvas canvas, Difficulty difficulty) {
         this.canvas = canvas;
-        this.session = new GameSession(new FxAiRunner(), difficulty);
+        this.aiRunner = new FxAiRunner();
+        this.session = new GameSession(aiRunner, difficulty);
         this.session.setListener(this);
         this.canvas.setBoard(session.getBoard());
     }
 
     public void setStatusListener(StatusListener listener) {
         this.statusListener = listener;
+    }
+
+    public void setBoardChangeListener(Runnable listener) {
+        this.boardChangeListener = listener;
+    }
+
+    public void setGameOverListener(Consumer<String> listener) {
+        this.gameOverListener = listener;
+    }
+
+    public GameSession getSession() {
+        return session;
     }
 
     public void onCellClick(int row, int col) {
@@ -70,11 +90,36 @@ public class GameController implements GameListener {
         return session.getCurrentTurn();
     }
 
+    public Board getBoard() {
+        return session.getBoard();
+    }
+
+    public GameRecord exportRecord() {
+        return session.exportRecord();
+    }
+
+    public void loadRecord(GameRecord record) {
+        session.loadRecord(record);
+    }
+
+    public void loadPosition(String fen) {
+        session.loadPosition(fen);
+    }
+
+    public String exportFen() {
+        return FenCodec.format(session.getBoard(), session.getCurrentTurn());
+    }
+
+    public void shutdown() {
+        aiRunner.cancel();
+    }
+
     // === GameListener：GameSession → JavaFX ===
 
     @Override
     public void onBoardChanged() {
         canvas.setBoard(session.getBoard());
+        if (boardChangeListener != null) boardChangeListener.run();
     }
 
     @Override
@@ -98,6 +143,8 @@ public class GameController implements GameListener {
             Alert alert = new Alert(Alert.AlertType.INFORMATION, message);
             alert.setTitle("游戏结束");
             alert.showAndWait();
+            if (boardChangeListener != null) boardChangeListener.run();
+            if (gameOverListener != null) gameOverListener.accept(message);
         });
     }
 }

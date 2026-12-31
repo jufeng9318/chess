@@ -28,6 +28,13 @@
         <button id="draw" type="button">和棋</button>
         <button id="sound-toggle" type="button">音效: 开</button>
       </div>
+      <div class="toolbar-row toolbar-row-2">
+        <button id="save-record" type="button">保存棋谱</button>
+        <button id="open-record" type="button">打开棋谱</button>
+        <input id="record-file" type="file" accept=".json,.xq.json,application/json" hidden>
+        <button id="import-fen" type="button">导入FEN</button>
+        <button id="export-fen" type="button">导出FEN</button>
+      </div>
       <div class="status-row">
         <span class="side-badge">执红先行</span>
         <span id="status">红方回合</span>
@@ -39,12 +46,39 @@
       <div id="overlay" class="overlay hidden">
         <div class="overlay-card">
           <div id="overlay-message"></div>
-          <button id="play-again" type="button">再来一局</button>
+          <div class="overlay-actions">
+            <button id="view-record" type="button">查看棋谱</button>
+            <button id="play-again" type="button">再来一局</button>
+          </div>
         </div>
       </div>
     </main>
 
-    <footer class="hint">点击棋子选中，再点击落点走子</footer>
+    <section class="record-panel">
+      <div class="panel-head">
+        <span class="panel-title">棋谱</span>
+        <div class="nav-buttons">
+          <button id="nav-first" type="button" title="首步">|&lt;</button>
+          <button id="nav-prev" type="button" title="上一步">&lt;</button>
+          <button id="nav-next" type="button" title="下一步">&gt;</button>
+          <button id="nav-last" type="button" title="末步">&gt;|</button>
+        </div>
+        <button id="exit-review" type="button" disabled>返回对局</button>
+      </div>
+      <div class="review-info" id="review-info">对局进行中</div>
+      <div id="move-list" class="move-list" aria-label="着法列表"></div>
+      <div class="analysis-bar">
+        <button id="analyze-btn" type="button">开始分析</button>
+        <button id="cancel-analysis" type="button" disabled>取消分析</button>
+        <span id="analysis-progress">未分析</span>
+      </div>
+      <div class="eval-row">
+        <div class="eval-track"><div id="eval-fill" class="eval-fill"></div></div>
+        <span id="eval-label">评估: -</span>
+      </div>
+    </section>
+
+    <footer class="hint">点击棋子选中，再点击落点走子；点击着法列表可复盘</footer>
   </div>
 
   <script src="js/gen/core.js"></script>

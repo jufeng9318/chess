@@ -66,9 +66,27 @@ public class ChessAI {
         Arrays.fill(ttHash, TT_EMPTY);
     }
 
+    /** 分析/自定义深度用途：指定最大深度与默认难度标签 */
+    public ChessAI(int depth) {
+        this.difficulty = Difficulty.EASY;
+        this.maxDepth = Math.max(1, depth);
+        this.evaluator = new Evaluator();
+        Arrays.fill(ttHash, TT_EMPTY);
+    }
+
     private final Difficulty difficulty;
     private Move lastBestMove = null;
     private int lastBestScore = Integer.MIN_VALUE + 1;
+    private long softTimeLimitMs = SOFT_TIME_LIMIT_MS;
+
+    /** 设置单次搜索软时限（毫秒），用于分析等场景 */
+    public void setSoftTimeLimitMs(long ms) {
+        this.softTimeLimitMs = Math.max(50, ms);
+    }
+
+    public int getLastBestScore() {
+        return lastBestScore;
+    }
 
     // 开局库
     private final OpeningBook openingBook = new OpeningBook();
@@ -81,6 +99,9 @@ public class ChessAI {
         Move bookMove = findBookMove(board, color);
         if (bookMove != null) {
             System.out.println("[AI] Book move: " + bookMove);
+            int eval = evaluator.evaluate(board);
+            lastBestMove = bookMove;
+            lastBestScore = color == Color.RED ? eval : -eval;
             return bookMove;
         }
 
@@ -250,7 +271,7 @@ public class ChessAI {
     public int getMaxDepth()          { return maxDepth; }
 
     private boolean timeOut() {
-        return System.currentTimeMillis() - searchStartMs > SOFT_TIME_LIMIT_MS;
+        return System.currentTimeMillis() - searchStartMs > softTimeLimitMs;
     }
 
     // ==================== Zobrist Hash ====================
