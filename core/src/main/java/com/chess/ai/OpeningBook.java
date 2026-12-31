@@ -1,436 +1,112 @@
 package com.chess.ai;
 
 import com.chess.model.*;
-import com.chess.pieces.*;
 
 import java.util.*;
 
 /**
- * 中国象棋开局库 — 扩充版
- * 内置常见开局变化，覆盖初始局面及若干后续变化
+ * 中国象棋开局库 — Zobrist 哈希索引。
+ * 构建时按真实合法着法逐层展开，保证库内所有着法在当前局面合法；
+ * 查询命中后仍会再次校验合法性，非法或哈希冲突时返回 null 交由搜索处理。
  */
 public class OpeningBook {
 
-    // 局面哈希 -> 候选着法列表（每个着法带评分，分数高者优先）
-    private final Map<Long, List<BookMove>> book = new HashMap<>();
+    private static final int MAX_BOOK_ENTRIES = 420;
+    private static final int MAX_EXPANSION_PER_LEAF = 6;
+
+    // Zobrist 哈希键
+    private static final long[][][][] PIECE_KEYS = new long[10][9][7][2];
+    private static final long SIDE_KEY;
+    static {
+        Random rng = new Random(20261231L);
+        for (int r = 0; r < 10; r++)
+            for (int c = 0; c < 9; c++)
+                for (int t = 0; t < 7; t++)
+                    for (int ci = 0; ci < 2; ci++)
+                        PIECE_KEYS[r][c][t][ci] = rng.nextLong();
+        SIDE_KEY = rng.nextLong();
+    }
+
+    private static final Map<Long, List<BookMove>> BOOK = new HashMap<>();
+    private static final List<Entry> ALL_ENTRIES = new ArrayList<>();
+    private static final Object LOCK = new Object();
+    private static boolean initialized = false;
+    private static int totalEntries = 0;
+
+    private final Random random = new Random();
 
     public OpeningBook() {
-        initBook();
+        synchronized (LOCK) {
+            if (!initialized) {
+                BOOK.clear();
+                ALL_ENTRIES.clear();
+                totalEntries = 0;
+                buildBook();
+                initialized = true;
+            }
+        }
     }
 
-    /** 查询开局库，返回最佳库着法，无则返回null */
+    /** 查询开局库，返回最佳库着法，无则返回 null */
     public Move findBookMove(Board board, Color color) {
         long hash = computeHash(board, color);
-        List<BookMove> moves = book.get(hash);
-        if (moves == null || moves.isEmpty()) return null;
+        List<BookMove> candidates = BOOK.get(hash);
+        if (candidates == null || candidates.isEmpty()) return null;
 
-        // 按评分排序，优先返回高分变化
-        List<BookMove> sorted = new ArrayList<>(moves);
-        sorted.sort((a, b) -> Integer.compare(b.score, a.score));
+        List<Move> legal = MoveValidator.getAllLegalMoves(board, color);
+        if (legal.isEmpty()) return null;
 
-        // 从前1/3的高分变化中随机选择（增加多样性）
-        int topCount = Math.max(1, sorted.size() / 3);
-        BookMove bm = sorted.get(new Random().nextInt(topCount));
-        Piece piece = board.get(bm.fromRow, bm.fromCol);
-        if (piece == null || piece.color != color) return null;
-
-        return new Move(piece, bm.toRow, bm.toCol);
-    }
-
-    // ===================== 局面哈希 =====================
-
-    private long computeHash(Board board, Color side) {
-        long h = 0;
-        for (int r = 0; r < Board.ROWS; r++) {
-            for (int c = 0; c < Board.COLS; c++) {
-                Piece p = board.get(r, c);
-                if (p != null) {
-                    h ^= (long) (p.type.ordinal() + 1) * (r * 9 + c + 1) * (p.color == Color.RED ? 1 : 31);
+        List<ScoredMove> valid = new ArrayList<>();
+        for (BookMove bm : candidates) {
+            for (Move m : legal) {
+                if (m.fromRow == bm.fromRow && m.fromCol == bm.fromCol
+                        && m.toRow == bm.toRow && m.toCol == bm.toCol) {
+                    valid.add(new ScoredMove(m, bm.score));
+                    break;
                 }
             }
         }
-        h ^= (side == Color.RED ? 0x12345678L : 0x9ABCDEF0L);
-        return h;
+        if (valid.isEmpty()) return null;
+
+        valid.sort((a, b) -> Integer.compare(b.score, a.score));
+        int topCount = Math.max(1, valid.size() / 3);
+        return valid.get(random.nextInt(topCount)).move;
     }
 
-    // ===================== 初始化开局库 =====================
-
-    private void initBook() {
-        // 初始局面
-        Board initial = new Board();
-        initial.init();
-
-        // ===== 红方开局（先行方）=====
-        addMoves(initial, Color.RED,
-                // 中炮（炮二平五 / 炮八平五）
-                move(7, 1, 7, 4, 100),   // 中炮（炮二平五）
-                move(7, 7, 7, 4, 100),   // 中炮（炮八平五）
-
-                // 仙人指路
-                move(6, 6, 5, 6, 80),    // 兵七进一
-                move(6, 2, 5, 2, 80),    // 兵三进一
-
-                // 飞相
-                move(9, 6, 7, 4, 70),    // 相七进五
-                move(9, 2, 7, 0, 70),    // 相三进五
-
-                // 屏风马
-                move(9, 7, 7, 6, 85),    // 马八进七
-                move(9, 1, 7, 2, 85),    // 马二进三
-
-                // 横车
-                move(9, 0, 8, 0, 60),    // 车九进一
-                move(9, 8, 8, 8, 60),    // 车一进一
-
-                // 进兵
-                move(6, 4, 5, 4, 50),    // 兵五进一
-                move(6, 0, 5, 0, 40),    // 兵一进一
-                move(6, 8, 5, 8, 40),    // 兵九进一
-                move(6, 2, 5, 2, 45),    // 兵三进一（重复仙人指路，增加权重）
-                move(6, 6, 5, 6, 45),    // 兵七进一（重复）
-
-                // 进炮
-                move(7, 1, 5, 1, 55),    // 炮二进四
-                move(7, 7, 5, 7, 55),    // 炮八进四
-
-                // 马进边
-                move(9, 1, 7, 0, 40),    // 马二进一（边马，不太常见）
-                move(9, 7, 7, 8, 40),    // 马八进九（边马）
-
-                // 仕角
-                move(9, 3, 8, 4, 35),    // 仕四进五
-                move(9, 5, 8, 4, 35)     // 仕六进五
-        );
-
-        // ===== 黑方开局（后行方）=====
-        addMoves(initial, Color.BLACK,
-                // 屏风马（应对中炮）
-                move(0, 7, 2, 6, 100),   // 马8进7
-                move(0, 1, 2, 2, 100),   // 马2进3
-
-                // 反架中炮（列手炮）
-                move(2, 1, 2, 4, 90),    // 炮2平5
-                move(2, 7, 2, 4, 90),    // 炮8平5
-
-                // 飞象
-                move(0, 6, 2, 4, 75),    // 象七进五
-                move(0, 2, 2, 0, 75),    // 象三进五
-
-                // 横车
-                move(0, 0, 1, 0, 65),    // 车9进1
-                move(0, 8, 1, 8, 65),    // 车1进1
-
-                // 进卒
-                move(3, 4, 4, 4, 60),    //卒5进一
-                move(3, 0, 4, 0, 50),    //卒1进一
-                move(3, 8, 4, 8, 50),    //卒9进一
-                move(3, 2, 4, 2, 55),    //卒3进一
-                move(3, 6, 4, 6, 55),    //卒7进一
-
-                // 进炮
-                move(2, 1, 4, 1, 55),    // 炮2进四
-                move(2, 7, 4, 7, 55),    // 炮8进四
-
-                // 马进边
-                move(0, 1, 2, 0, 40),    // 马2进1
-                move(0, 7, 2, 8, 40),    // 马8进9
-
-                // 仕角
-                move(0, 3, 1, 4, 35),    // 士4进5
-                move(0, 5, 1, 4, 35)     // 士6进5
-        );
-
-        // ===== 后续变化（通过模拟走子生成局面哈希）=====
-        initFollowUps(initial);
+    /** 当前开局库条目数（场景测试 / 调试用） */
+    public static int size() {
+        int count = 0;
+        for (List<BookMove> list : BOOK.values()) count += list.size();
+        return count;
     }
 
-    /** 添加后续变化：模拟常见开局序列 */
-    private void initFollowUps(Board initial) {
-        // 红方中炮 -> 黑方屏风马 -> 红方马八进七
-        addSequence(initial, Color.RED,
-                move(7, 1, 7, 4, 100),   // 红炮二平五
-                move(0, 7, 2, 6, 100),   // 黑马8进7
-                // 红方可选：
-                move(9, 7, 7, 6, 95),    // 红马八进七（屏风马正
-                move(9, 1, 7, 2, 90),    // 红马二进三
-                move(9, 0, 8, 0, 85),    // 红车九进一（横车
-                move(6, 6, 5, 6, 80)     // 红兵七进一
-        );
-
-        // 红方中炮 -> 黑方屏风马 -> 红方马八进七 -> 黑方马二进三
-        addSequence(initial, Color.BLACK,
-                move(7, 1, 7, 4, 100),   // 红炮二平五
-                move(0, 7, 2, 6, 100),   // 黑马8进7
-                move(9, 7, 7, 6, 95),    // 红马八进七
-                move(0, 1, 2, 2, 100),   // 黑马2进3
-                // 红方可选：
-                move(9, 0, 8, 0, 90),    // 红车九进一
-                move(6, 6, 5, 6, 85),    // 红兵七进一
-                move(9, 1, 7, 2, 80)     // 红马二进三
-        );
-
-        // 仙人指路 -> 卒底炮
-        addSequence(initial, Color.BLACK,
-                move(6, 6, 5, 6, 80),    // 红兵七进一
-                move(2, 1, 4, 1, 95),    // 黑炮2进四（卒底炮）
-                // 红方可选：
-                move(7, 1, 5, 1, 90),    // 红炮二进四
-                move(9, 7, 7, 6, 85)     // 红马八进七
-        );
-
-        // 飞相 -> 飞象
-        addSequence(initial, Color.BLACK,
-                move(9, 6, 7, 4, 70),    // 红相七进五
-                move(0, 6, 2, 4, 75),    // 黑象七进五
-                // 红方可选：
-                move(9, 7, 7, 6, 80),    // 红马八进七
-                move(9, 1, 7, 2, 75),    // 红马二进三
-                move(6, 6, 5, 6, 70)     // 红兵七进一
-        );
-
-        // 中炮 -> 屏风马 -> 横车 -> 平车
-        addSequence(initial, Color.BLACK,
-                move(7, 1, 7, 4, 100),   // 红炮二平五
-                move(0, 7, 2, 6, 100),   // 黑马8进7
-                move(9, 0, 8, 0, 85),    // 红车九进一
-                // 黑方可选：
-                move(0, 0, 1, 0, 90),    // 黑车9进1
-                move(0, 8, 1, 8, 85),    // 黑车1进1
-                move(2, 1, 2, 4, 80)     // 黑炮2平5
-        );
-
-        // 中炮对屏风马：红方五七炮
-        addSequence(initial, Color.BLACK,
-                move(7, 1, 7, 4, 100),   // 红炮二平五
-                move(0, 7, 2, 6, 100),   // 黑马8进7
-                move(9, 7, 7, 6, 95),    // 红马八进七
-                move(0, 1, 2, 2, 95),    // 黑马2进3
-                move(7, 7, 5, 7, 90),    // 红炮八进四（五七炮）
-                // 黑方可选：
-                move(3, 4, 4, 4, 85),    // 卒5进一
-                move(3, 6, 4, 6, 80)     // 卒7进一
-        );
-
-        // 仙人指路 -> 卒底炮 -> 马二进三
-        addSequence(initial, Color.BLACK,
-                move(6, 6, 5, 6, 80),    // 红兵七进一
-                move(2, 1, 4, 1, 95),    // 黑炮2进四
-                move(9, 1, 7, 2, 90),    // 红马二进三
-                // 黑方可选：
-                move(0, 1, 2, 2, 85),    // 黑马2进3
-                move(3, 6, 4, 6, 80)     // 卒7进一
-        );
-
-        // 飞相局 -> 反宫马
-        addSequence(initial, Color.BLACK,
-                move(9, 6, 7, 4, 70),    // 红相七进五
-                move(0, 1, 2, 2, 90),    // 黑马2进3（反宫马）
-                // 红方可选：
-                move(9, 7, 7, 6, 85),    // 红马八进七
-                move(9, 1, 7, 2, 80),    // 红马二进三
-                move(6, 6, 5, 6, 75)     // 红兵七进一
-        );
-
-        // 中炮 -> 屏风马 -> 马八进七 -> 马二进三 -> 五八炮
-        addSequence(initial, Color.BLACK,
-                move(7, 1, 7, 4, 100),   // 红炮二平五
-                move(0, 7, 2, 6, 100),   // 黑马8进7
-                move(9, 7, 7, 6, 95),    // 红马八进七
-                move(0, 1, 2, 2, 95),    // 黑马2进3
-                move(7, 1, 5, 1, 90),    // 红炮二进四（五八炮）
-                // 黑方可选：
-                move(3, 4, 4, 4, 85),    // 卒5进一
-                move(3, 2, 4, 2, 80)     // 卒3进一
-        );
-
-        // 仙人指路 -> 卒底炮 -> 马八进七
-        addSequence(initial, Color.BLACK,
-                move(6, 6, 5, 6, 80),    // 红兵七进一
-                move(2, 1, 4, 1, 95),    // 黑炮2进四
-                move(9, 7, 7, 6, 90),    // 红马八进七
-                // 黑方可选：
-                move(0, 7, 2, 6, 85),    // 黑马8进7
-                move(0, 1, 2, 2, 80)     // 黑马2进3
-        );
-
-        // 仙人指路 -> 卒底炮 -> 马二进三 -> 兵三进一
-        addSequence(initial, Color.BLACK,
-                move(6, 2, 5, 2, 80),    // 红兵三进一
-                move(2, 7, 4, 7, 95),    // 黑炮8进四
-                move(9, 1, 7, 2, 90),    // 红马二进三
-                // 黑方可选：
-                move(0, 1, 2, 2, 85),    // 黑马2进3
-                move(0, 7, 2, 6, 80)     // 黑马8进7
-        );
-
-        // 中炮 -> 屏风马 -> 马八进七 -> 马二进三 -> 横车
-        addSequence(initial, Color.BLACK,
-                move(7, 1, 7, 4, 100),   // 红炮二平五
-                move(0, 7, 2, 6, 100),   // 黑马8进7
-                move(9, 7, 7, 6, 95),    // 红马八进七
-                move(0, 1, 2, 2, 95),    // 黑马2进3
-                move(9, 0, 8, 0, 90),    // 红车九进一
-                // 黑方可选：
-                move(0, 0, 1, 0, 85),    // 黑车9进1
-                move(2, 1, 2, 4, 80)     // 黑炮2平5
-        );
-
-        // 中炮 -> 屏风马 -> 马八进七 -> 马二进三 -> 直车
-        addSequence(initial, Color.BLACK,
-                move(7, 1, 7, 4, 100),   // 红炮二平五
-                move(0, 7, 2, 6, 100),   // 黑马8进7
-                move(9, 7, 7, 6, 95),    // 红马八进七
-                move(0, 1, 2, 2, 95),    // 黑马2进3
-                move(9, 8, 8, 8, 90),    // 红车一进一
-                // 黑方可选：
-                move(0, 8, 1, 8, 85),    // 黑车1进1
-                move(2, 7, 2, 4, 80)     // 黑炮8平5
-        );
-
-        // 中炮 -> 屏风马 -> 马八进七 -> 马二进三 -> 兵三进一
-        addSequence(initial, Color.BLACK,
-                 move(7, 1, 7, 4, 100),   // 红炮二平五
-                move(0, 7, 2, 6, 100),   // 黑马8进7
-                move(9, 7, 7, 6, 95),    // 红马八进七
-                move(0, 1, 2, 2, 95),    // 黑马2进3
-                move(6, 2, 5, 2, 90),    // 红兵三进一
-                // 黑方可选：
-                move(3, 6, 4, 6, 85),    // 卒7进一
-                move(3, 2, 4, 2, 80)     // 卒3进一
-        );
-
-        // 中炮 -> 屏风马 -> 马八进七 -> 马二进三 -> 兵七进一
-        addSequence(initial, Color.BLACK,
-                move(7, 1, 7, 4, 100),   // 红炮二平五
-                move(0, 7, 2, 6, 100),   // 黑马8进7
-                move(9, 7, 7, 6, 95),    // 红马八进七
-                move(0, 1, 2, 2, 95),    // 黑马2进3
-                move(6, 6, 5, 6, 90),    // 红兵七进一
-                // 黑方可选：
-                move(3, 6, 4, 6, 85),    // 卒7进一
-                move(3, 4, 4, 4, 80)     // 卒5进一
-        );
-
-        // 飞相 -> 飞象 -> 马八进七 -> 马二进三
-        addSequence(initial, Color.BLACK,
-                move(9, 6, 7, 4, 70),    // 红相七进五
-                move(0, 6, 2, 4, 75),    // 黑象七进五
-                move(9, 7, 7, 6, 85),    // 红马八进七
-                move(0, 1, 2, 2, 85),    // 黑马2进3
-                // 红方可选：
-                move(9, 1, 7, 2, 80),    // 红马二进三
-                move(6, 6, 5, 6, 75)     // 红兵七进一
-        );
-
-        // 飞相 -> 飞象 -> 马八进七 -> 马二进三 -> 兵三进一
-        addSequence(initial, Color.BLACK,
-                move(9, 6, 7, 4, 70),    // 红相七进五
-                move(0, 6, 2, 4, 75),    // 黑象七进五
-                move(9, 7, 7, 6, 85),    // 红马八进七
-                move(0, 1, 2, 2, 85),    // 黑马2进3
-                move(9, 1, 7, 2, 80),    // 红马二进三
-                // 黑方可选：
-                move(0, 7, 2, 6, 75),    // 黑马8进7
-                move(3, 2, 4, 2, 70)     // 卒3进一
-        );
-
-        // 仙人指路 -> 卒底炮 -> 马八进七 -> 马二进三
-        addSequence(initial, Color.BLACK,
-                move(6, 6, 5, 6, 80),    // 红兵七进一
-                move(2, 1, 4, 1, 95),    // 黑炮2进四
-                move(9, 7, 7, 6, 90),    // 红马八进七
-                move(0, 1, 2, 2, 85),    // 黑马2进3
-                // 红方可选：
-                move(9, 1, 7, 2, 80),    // 红马二进三
-                move(7, 1, 5, 1, 75)     // 红炮二进四
-        );
-
-        // 仙人指路 -> 卒底炮 -> 马二进三 -> 兵七进一
-        addSequence(initial, Color.BLACK,
-                move(6, 2, 5, 2, 80),    // 红兵三进一
-                move(2, 7, 4, 7, 95),    // 黑炮8进四
-                move(9, 1, 7, 2, 90),    // 红马二进三
-                move(0, 7, 2, 6, 85),    // 黑马8进7
-                // 红方可选：
-                move(6, 6, 5, 6, 80),    // 红兵七进一
-                move(9, 7, 7, 6, 75)     // 红马八进七
-        );
-
-        // 中炮 -> 屏风马 -> 马八进七 -> 马二进三 -> 炮二平七
-        addSequence(initial, Color.BLACK,
-                move(7, 1, 7, 4, 100),   // 红炮二平五
-                move(0, 7, 2, 6, 100),   // 黑马8进7
-                move(9, 7, 7, 6, 95),    // 红马八进七
-                move(0, 1, 2, 2, 95),    // 黑马2进3
-                move(7, 1, 7, 7, 90),    // 红炮二平八
-                // 黑方可选：
-                move(3, 6, 4, 6, 85),    // 卒7进一
-                move(3, 4, 4, 4, 80)     // 卒5进一
-        );
-
-        // 中炮 -> 屏风马 -> 马八进七 -> 马二进三 -> 炮二平六（过宫炮）
-        addSequence(initial, Color.BLACK,
-                move(7, 1, 7, 4, 100),   // 红炮二平五
-                move(0, 7, 2, 6, 100),   // 黑马8进7
-                move(9, 7, 7, 6, 95),    // 红马八进七
-                move(0, 1, 2, 2, 95),    // 黑马2进3
-                move(7, 1, 7, 6, 90),    // 红炮二平六（过宫炮）
-                // 黑方可选：
-                move(3, 6, 4, 6, 85),    // 卒7进一
-                move(0, 0, 1, 0, 80)     // 黑车9进1
-        );
-
-        // 中炮 -> 屏风马 -> 马八进七 -> 马二进三 -> 车九平四
-        addSequence(initial, Color.BLACK,
-                move(7, 1, 7, 4, 100),   // 红炮二平五
-                move(0, 7, 2, 6, 100),   // 黑马8进7
-                move(9, 7, 7, 6, 95),    // 红马八进七
-                move(0, 1, 2, 2, 95),    // 黑马2进3
-                move(9, 0, 8, 0, 90),    // 红车九进一
-                move(8, 0, 8, 4, 85),    // 红车九平五（车九平四不对，是平到五路）
-                // 黑方可选：
-                move(0, 0, 1, 0, 80),    // 黑车9进1
-                move(2, 1, 2, 4, 75)     // 黑炮2平5
-        );
+    /** 所有入库条目快照（供单元测试校验合法性） */
+    static List<Entry> allEntries() {
+        return Collections.unmodifiableList(ALL_ENTRIES);
     }
 
-    // ===================== 辅助方法 =====================
-
-    private void addMoves(Board board, Color side, BookMove... moves) {
-        long hash = computeHash(board, side);
-        for (BookMove m : moves) {
-            book.computeIfAbsent(hash, k -> new ArrayList<>()).add(m);
+    private static final class ScoredMove {
+        final Move move;
+        final int score;
+        ScoredMove(Move move, int score) {
+            this.move = move;
+            this.score = score;
         }
     }
 
-    /** 模拟开局序列，为每个局面添加后续着法 */
-    private void addSequence(Board start, Color firstToMove, BookMove... moves) {
-        Board board = start.copy();
-        Color side = firstToMove;
+    static final class Entry {
+        final Board board;
+        final Color side;
+        final BookMove move;
 
-        for (BookMove m : moves) {
-            long hash = computeHash(board, side);
-            book.computeIfAbsent(hash, k -> new ArrayList<>()).add(m);
-
-            // 模拟走子
-            Piece piece = board.get(m.fromRow, m.fromCol);
-            if (piece != null) {
-                board.set(m.toRow, m.toCol, piece);
-                board.set(m.fromRow, m.fromCol, null);
-            }
-            side = (side == Color.RED) ? Color.BLACK : Color.RED;
+        Entry(Board board, Color side, BookMove move) {
+            this.board = board;
+            this.side = side;
+            this.move = move;
         }
     }
 
-    private static BookMove move(int fromRow, int fromCol, int toRow, int toCol, int score) {
-        return new BookMove(fromRow, fromCol, toRow, toCol, score);
-    }
-
-    private void addBookMove(long hash, int fromRow, int fromCol, int toRow, int toCol) {
-        book.computeIfAbsent(hash, k -> new ArrayList<>()).add(new BookMove(fromRow, fromCol, toRow, toCol, 50));
-    }
-
-    private static class BookMove {
+    static final class BookMove {
         final int fromRow, fromCol, toRow, toCol;
         final int score;
 
@@ -441,5 +117,527 @@ public class OpeningBook {
             this.toCol = toCol;
             this.score = score;
         }
+    }
+
+    // ===================== 局面哈希 =====================
+
+    private static long computeHash(Board board, Color side) {
+        long h = 0;
+        for (int r = 0; r < Board.ROWS; r++) {
+            for (int c = 0; c < Board.COLS; c++) {
+                Piece p = board.get(r, c);
+                if (p != null) {
+                    int ci = p.color == Color.RED ? 0 : 1;
+                    h ^= PIECE_KEYS[r][c][p.type.ordinal()][ci];
+                }
+            }
+        }
+        if (side == Color.BLACK) h ^= SIDE_KEY;
+        return h;
+    }
+
+    // ===================== 构建开局库 =====================
+
+    private static final class Line {
+        final int fr, fc, tr, tc, score;
+        final List<Line> children = new ArrayList<>();
+
+        Line(int fr, int fc, int tr, int tc, int score) {
+            this.fr = fr;
+            this.fc = fc;
+            this.tr = tr;
+            this.tc = tc;
+            this.score = score;
+        }
+
+        Line then(Line... kids) {
+            children.addAll(Arrays.asList(kids));
+            return this;
+        }
+    }
+
+    private static Line m(int fr, int fc, int tr, int tc, int score) {
+        return new Line(fr, fc, tr, tc, score);
+    }
+
+    private static void buildBook() {
+        Board initial = new Board();
+        initial.init();
+
+        addTree(initial, Color.RED,
+                // ===== 红方：中炮 =====
+                m(7, 1, 7, 4, 100).then(
+                        // 黑：屏风马（马8进7）
+                        m(0, 7, 2, 6, 100).then(
+                                m(9, 7, 7, 6, 95).then(
+                                        m(0, 1, 2, 2, 100).then(
+                                                m(9, 0, 8, 0, 90),
+                                                m(9, 8, 8, 8, 86),
+                                                m(6, 6, 5, 6, 88),
+                                                m(7, 7, 3, 7, 84)
+                                        ),
+                                        m(3, 6, 4, 6, 88).then(
+                                                m(9, 0, 8, 0, 84),
+                                                m(9, 8, 8, 8, 82),
+                                                m(6, 6, 5, 6, 82)
+                                        ),
+                                        m(0, 2, 2, 4, 86).then(
+                                                m(9, 0, 8, 0, 82),
+                                                m(9, 8, 8, 8, 80),
+                                                m(9, 1, 7, 2, 82)
+                                        ),
+                                        m(0, 0, 1, 0, 84).then(
+                                                m(9, 8, 8, 8, 80),
+                                                m(6, 6, 5, 6, 82),
+                                                m(9, 1, 7, 2, 80)
+                                        )
+                                ),
+                                m(9, 1, 7, 2, 92).then(
+                                        m(0, 1, 2, 2, 96).then(
+                                                m(9, 0, 8, 0, 86),
+                                                m(9, 8, 8, 8, 84),
+                                                m(6, 2, 5, 2, 86)
+                                        ),
+                                        m(3, 6, 4, 6, 86).then(
+                                                m(9, 0, 8, 0, 82),
+                                                m(6, 6, 5, 6, 82),
+                                                m(9, 8, 8, 8, 82)
+                                        ),
+                                        m(0, 2, 2, 4, 84).then(
+                                                m(9, 0, 8, 0, 80),
+                                                m(6, 6, 5, 6, 80)
+                                        )
+                                ),
+                                m(6, 6, 5, 6, 88).then(
+                                        m(2, 1, 6, 1, 90).then(
+                                                m(9, 1, 7, 2, 86),
+                                                m(9, 7, 7, 6, 84)
+                                        ),
+                                        m(2, 7, 6, 7, 88).then(
+                                                m(9, 1, 7, 2, 84),
+                                                m(9, 7, 7, 6, 82)
+                                        ),
+                                        m(0, 1, 2, 2, 86).then(
+                                                m(9, 7, 7, 6, 84),
+                                                m(9, 1, 7, 2, 82),
+                                                m(9, 0, 8, 0, 80)
+                                        )
+                                ),
+                                m(9, 0, 8, 0, 86).then(
+                                        m(0, 0, 1, 0, 90),
+                                        m(0, 8, 1, 8, 86),
+                                        m(0, 1, 2, 2, 88)
+                                ),
+                                m(7, 7, 3, 7, 86).then(
+                                        m(0, 1, 2, 2, 88),
+                                        m(3, 6, 4, 6, 84),
+                                        m(0, 2, 2, 4, 80)
+                                )
+                        ),
+                        // 黑：反宫马/正马（马2进3）
+                        m(0, 1, 2, 2, 98).then(
+                                m(9, 7, 7, 6, 92).then(
+                                        m(0, 7, 2, 6, 96).then(
+                                                m(9, 0, 8, 0, 85),
+                                                m(6, 6, 5, 6, 85),
+                                                m(9, 1, 7, 2, 84)
+                                        ),
+                                        m(3, 6, 4, 6, 86).then(
+                                                m(9, 1, 7, 2, 82),
+                                                m(9, 0, 8, 0, 80)
+                                        ),
+                                        m(0, 6, 2, 4, 82).then(
+                                                m(9, 0, 8, 0, 80),
+                                                m(9, 1, 7, 2, 80)
+                                        )
+                                ),
+                                m(9, 1, 7, 2, 90).then(
+                                        m(0, 7, 2, 6, 94).then(
+                                                m(9, 0, 8, 0, 84),
+                                                m(6, 6, 5, 6, 84)
+                                        ),
+                                        m(3, 6, 4, 6, 84).then(
+                                                m(6, 6, 5, 6, 80),
+                                                m(9, 0, 8, 0, 80)
+                                        )
+                                ),
+                                m(6, 6, 5, 6, 86).then(
+                                        m(2, 7, 6, 7, 86).then(
+                                                m(9, 7, 7, 6, 82),
+                                                m(9, 1, 7, 2, 82)
+                                        ),
+                                        m(0, 7, 2, 6, 84).then(
+                                                m(9, 7, 7, 6, 82),
+                                                m(9, 1, 7, 2, 80)
+                                        )
+                                )
+                        ),
+                        // 黑：列手炮（炮8平5）
+                        m(2, 7, 2, 4, 92).then(
+                                m(9, 7, 7, 6, 90).then(
+                                        m(0, 7, 2, 6, 88),
+                                        m(0, 1, 2, 2, 88),
+                                        m(3, 6, 4, 6, 84)
+                                ),
+                                m(9, 1, 7, 2, 88).then(
+                                        m(0, 7, 2, 6, 86),
+                                        m(0, 1, 2, 2, 86),
+                                        m(3, 6, 4, 6, 82)
+                                ),
+                                m(6, 6, 5, 6, 88).then(
+                                        m(0, 7, 2, 6, 84),
+                                        m(0, 1, 2, 2, 84),
+                                        m(0, 0, 1, 0, 80)
+                                ),
+                                m(9, 0, 8, 0, 86).then(
+                                        m(0, 0, 1, 0, 84),
+                                        m(0, 8, 1, 8, 82)
+                                ),
+                                m(7, 7, 3, 7, 84).then(
+                                        m(0, 1, 2, 2, 84),
+                                        m(0, 7, 2, 6, 82)
+                                )
+                        ),
+                        // 黑：进卒（卒7进1）
+                        m(3, 6, 4, 6, 88).then(
+                                m(9, 7, 7, 6, 88).then(
+                                        m(0, 7, 2, 6, 86),
+                                        m(0, 1, 2, 2, 86),
+                                        m(0, 0, 1, 0, 82)
+                                ),
+                                m(9, 1, 7, 2, 86).then(
+                                        m(0, 7, 2, 6, 84),
+                                        m(0, 1, 2, 2, 84)
+                                ),
+                                m(6, 6, 5, 6, 84).then(
+                                        m(0, 7, 2, 6, 82),
+                                        m(0, 1, 2, 2, 82)
+                                )
+                        ),
+                        // 黑：飞象（象3进5）
+                        m(0, 2, 2, 4, 84).then(
+                                m(9, 7, 7, 6, 86).then(
+                                        m(0, 7, 2, 6, 84),
+                                        m(0, 1, 2, 2, 84)
+                                ),
+                                m(9, 1, 7, 2, 84).then(
+                                        m(0, 7, 2, 6, 82),
+                                        m(0, 1, 2, 2, 82)
+                                ),
+                                m(6, 6, 5, 6, 82).then(
+                                        m(0, 7, 2, 6, 80),
+                                        m(0, 1, 2, 2, 80)
+                                )
+                        ),
+                        // 黑：横车（车9进1）
+                        m(0, 0, 1, 0, 86).then(
+                                m(9, 7, 7, 6, 86).then(
+                                        m(0, 1, 2, 2, 84),
+                                        m(0, 7, 2, 6, 84)
+                                ),
+                                m(9, 1, 7, 2, 84).then(
+                                        m(0, 1, 2, 2, 82),
+                                        m(0, 7, 2, 6, 82)
+                                )
+                        )
+                ),
+
+                // ===== 红方：炮八平五 =====
+                m(7, 7, 7, 4, 100).then(
+                        m(0, 1, 2, 2, 96).then(
+                                m(9, 1, 7, 2, 90).then(
+                                        m(0, 7, 2, 6, 92),
+                                        m(3, 2, 4, 2, 84),
+                                        m(0, 2, 2, 4, 82)
+                                ),
+                                m(9, 7, 7, 6, 88).then(
+                                        m(0, 7, 2, 6, 90),
+                                        m(3, 6, 4, 6, 84)
+                                ),
+                                m(6, 2, 5, 2, 86).then(
+                                        m(0, 7, 2, 6, 88),
+                                        m(0, 2, 2, 4, 82)
+                                )
+                        ),
+                        m(0, 7, 2, 6, 96).then(
+                                m(9, 1, 7, 2, 90).then(
+                                        m(0, 1, 2, 2, 92),
+                                        m(3, 6, 4, 6, 84)
+                                ),
+                                m(9, 7, 7, 6, 88).then(
+                                        m(0, 1, 2, 2, 90),
+                                        m(3, 6, 4, 6, 84)
+                                ),
+                                m(6, 6, 5, 6, 86).then(
+                                        m(0, 1, 2, 2, 88),
+                                        m(0, 2, 2, 4, 82)
+                                )
+                        ),
+                        m(2, 1, 2, 4, 90).then(
+                                m(9, 1, 7, 2, 88),
+                                m(9, 7, 7, 6, 88),
+                                m(6, 6, 5, 6, 84)
+                        ),
+                        m(3, 2, 4, 2, 86).then(
+                                m(9, 1, 7, 2, 86),
+                                m(9, 7, 7, 6, 86),
+                                m(6, 6, 5, 6, 82)
+                        )
+                ),
+
+                // ===== 红方：仙人指路（兵七进一 / 兵三进一）=====
+                m(6, 6, 5, 6, 88).then(
+                        m(2, 1, 6, 1, 92).then(
+                                m(9, 7, 7, 6, 88).then(
+                                        m(0, 7, 2, 6, 86),
+                                        m(0, 1, 2, 2, 86)
+                                ),
+                                m(9, 1, 7, 2, 86).then(
+                                        m(0, 1, 2, 2, 84),
+                                        m(0, 7, 2, 6, 84)
+                                ),
+                                m(7, 1, 7, 4, 82).then(
+                                        m(0, 7, 2, 6, 82),
+                                        m(0, 1, 2, 2, 82)
+                                )
+                        ),
+                        m(0, 7, 2, 6, 90).then(
+                                m(9, 7, 7, 6, 88).then(
+                                        m(0, 1, 2, 2, 86),
+                                        m(2, 1, 2, 4, 84)
+                                ),
+                                m(9, 1, 7, 2, 88).then(
+                                        m(0, 1, 2, 2, 86),
+                                        m(0, 2, 2, 4, 82)
+                                ),
+                                m(7, 1, 7, 4, 86).then(
+                                        m(0, 1, 2, 2, 86),
+                                        m(3, 6, 4, 6, 82)
+                                )
+                        ),
+                        m(2, 7, 6, 7, 88).then(
+                                m(9, 1, 7, 2, 86),
+                                m(9, 7, 7, 6, 86),
+                                m(7, 1, 7, 4, 84)
+                        ),
+                        m(0, 1, 2, 2, 88).then(
+                                m(9, 7, 7, 6, 86),
+                                m(9, 1, 7, 2, 86),
+                                m(9, 0, 8, 0, 82)
+                        ),
+                        m(0, 2, 2, 4, 82).then(
+                                m(9, 7, 7, 6, 84),
+                                m(9, 1, 7, 2, 84)
+                        )
+                ),
+                m(6, 2, 5, 2, 88).then(
+                        m(2, 7, 6, 7, 92).then(
+                                m(9, 1, 7, 2, 88).then(
+                                        m(0, 7, 2, 6, 86),
+                                        m(0, 1, 2, 2, 86)
+                                ),
+                                m(9, 7, 7, 6, 86).then(
+                                        m(0, 7, 2, 6, 84),
+                                        m(0, 1, 2, 2, 84)
+                                ),
+                                m(9, 0, 8, 0, 82).then(
+                                        m(0, 1, 2, 2, 82),
+                                        m(0, 7, 2, 6, 80)
+                                )
+                        ),
+                        m(0, 1, 2, 2, 88).then(
+                                m(9, 1, 7, 2, 86),
+                                m(9, 7, 7, 6, 86),
+                                m(7, 7, 7, 4, 84)
+                        ),
+                        m(0, 7, 2, 6, 86).then(
+                                m(9, 1, 7, 2, 84),
+                                m(9, 7, 7, 6, 84)
+                        )
+                ),
+
+                // ===== 红方：飞相局 =====
+                m(9, 2, 7, 4, 78).then(
+                        m(0, 2, 2, 4, 80).then(
+                                m(9, 1, 7, 2, 84),
+                                m(9, 7, 7, 6, 84),
+                                m(6, 6, 5, 6, 80)
+                        ),
+                        m(0, 7, 2, 6, 80).then(
+                                m(9, 1, 7, 2, 82),
+                                m(9, 7, 7, 6, 82)
+                        ),
+                        m(0, 1, 2, 2, 80).then(
+                                m(9, 1, 7, 2, 82),
+                                m(6, 6, 5, 6, 80)
+                        )
+                ),
+                m(9, 6, 7, 4, 78).then(
+                        m(0, 6, 2, 4, 80).then(
+                                m(9, 7, 7, 6, 84),
+                                m(9, 1, 7, 2, 84)
+                        ),
+                        m(0, 7, 2, 6, 80).then(
+                                m(9, 7, 7, 6, 82),
+                                m(9, 1, 7, 2, 82)
+                        ),
+                        m(0, 1, 2, 2, 80).then(
+                                m(9, 7, 7, 6, 82),
+                                m(6, 6, 5, 6, 80)
+                        )
+                ),
+
+                // ===== 红方：起马局 =====
+                m(9, 1, 7, 2, 86).then(
+                        m(0, 7, 2, 6, 86).then(
+                                m(9, 7, 7, 6, 86),
+                                m(6, 6, 5, 6, 82),
+                                m(9, 8, 8, 8, 82)
+                        ),
+                        m(0, 1, 2, 2, 86).then(
+                                m(9, 7, 7, 6, 84),
+                                m(7, 7, 7, 4, 84)
+                        ),
+                        m(3, 6, 4, 6, 82).then(
+                                m(9, 7, 7, 6, 82),
+                                m(7, 7, 7, 4, 82)
+                        )
+                ),
+                m(9, 7, 7, 6, 86).then(
+                        m(0, 1, 2, 2, 86).then(
+                                m(9, 1, 7, 2, 86),
+                                m(6, 6, 5, 6, 82)
+                        ),
+                        m(0, 7, 2, 6, 84).then(
+                                m(9, 1, 7, 2, 84),
+                                m(7, 1, 7, 4, 84)
+                        ),
+                        m(3, 2, 4, 2, 82).then(
+                                m(9, 1, 7, 2, 82),
+                                m(7, 1, 7, 4, 82)
+                        )
+                ),
+
+                // ===== 红方：横车局 =====
+                m(9, 0, 8, 0, 68).then(
+                        m(0, 0, 1, 0, 72).then(
+                                m(9, 8, 8, 8, 72),
+                                m(6, 6, 5, 6, 74)
+                        ),
+                        m(0, 7, 2, 6, 72).then(
+                                m(9, 8, 8, 8, 72),
+                                m(6, 6, 5, 6, 74)
+                        ),
+                        m(3, 6, 4, 6, 70).then(
+                                m(9, 8, 8, 8, 70),
+                                m(6, 6, 5, 6, 72)
+                        )
+                ),
+                m(9, 8, 8, 8, 68).then(
+                        m(0, 8, 1, 8, 72).then(
+                                m(9, 0, 8, 0, 72),
+                                m(6, 6, 5, 6, 74)
+                        ),
+                        m(0, 1, 2, 2, 72).then(
+                                m(9, 0, 8, 0, 72),
+                                m(6, 2, 5, 2, 74)
+                        ),
+                        m(3, 2, 4, 2, 70).then(
+                                m(9, 0, 8, 0, 70),
+                                m(6, 2, 5, 2, 72)
+                        )
+                ),
+
+                // ===== 红方：其他常见首着 =====
+                m(6, 4, 5, 4, 58),
+                m(6, 0, 5, 0, 45),
+                m(6, 8, 5, 8, 45),
+                m(7, 1, 3, 1, 60),
+                m(7, 7, 3, 7, 60),
+                m(9, 3, 8, 4, 40),
+                m(9, 5, 8, 4, 40)
+        );
+    }
+
+    private static void addTree(Board board, Color side, Line... branches) {
+        for (Line ln : branches) {
+            List<Move> legal = MoveValidator.getAllLegalMoves(board, side);
+            Move legalMove = null;
+            for (Move mm : legal) {
+                if (mm.fromRow == ln.fr && mm.fromCol == ln.fc
+                        && mm.toRow == ln.tr && mm.toCol == ln.tc) {
+                    legalMove = mm;
+                    break;
+                }
+            }
+            if (legalMove == null) {
+                throw new IllegalStateException("开局库数据非法着法: " + coord(ln)
+                        + " side=" + side);
+            }
+            addEntry(board, side, new BookMove(ln.fr, ln.fc, ln.tr, ln.tc, ln.score));
+
+            legalMove.execute(board);
+            Color next = side.opposite();
+            if (!ln.children.isEmpty()) {
+                addTree(board, next, ln.children.toArray(new Line[0]));
+            } else {
+                addExpansionMoves(board, next, ln.score);
+            }
+            legalMove.undo(board);
+        }
+    }
+
+    private static void addExpansionMoves(Board board, Color side, int baseScore) {
+        if (totalEntries >= MAX_BOOK_ENTRIES) return;
+        List<Move> legal = MoveValidator.getAllLegalMoves(board, side);
+        List<Move> candidates = new ArrayList<>();
+        for (Move mv : legal) {
+            if (mv.piece.type == PieceType.KING) continue;
+            if (mv.captured != null) continue; // 开局阶段扩展避免吃子线
+            candidates.add(mv);
+        }
+        candidates.sort((a, b) -> expansionScore(b) - expansionScore(a));
+        int limit = Math.min(MAX_EXPANSION_PER_LEAF, candidates.size());
+        for (int i = 0; i < limit && totalEntries < MAX_BOOK_ENTRIES; i++) {
+            Move mv = candidates.get(i);
+            int score = Math.max(30, baseScore - 12 - i * 3);
+            addEntry(board, side, new BookMove(mv.fromRow, mv.fromCol, mv.toRow, mv.toCol, score));
+        }
+    }
+
+    private static int expansionScore(Move m) {
+        int pieceScore = switch (m.piece.type) {
+            case CHARIOT -> 60;
+            case HORSE -> 58;
+            case CANNON -> 56;
+            case PAWN -> 54;
+            case ADVISOR, ELEPHANT -> 40;
+            default -> 0;
+        };
+        // 优先向前推进/靠中路的着法
+        int forward = m.piece.color == Color.RED ? (m.fromRow - m.toRow) : (m.toRow - m.fromRow);
+        int center = 4 - Math.abs(m.toCol - 4);
+        return pieceScore + forward * 3 + center;
+    }
+
+    private static void addEntry(Board board, Color side, BookMove bm) {
+        long hash = computeHash(board, side);
+        List<BookMove> list = BOOK.computeIfAbsent(hash, k -> new ArrayList<>());
+        for (int i = 0; i < list.size(); i++) {
+            BookMove old = list.get(i);
+            if (old.fromRow == bm.fromRow && old.fromCol == bm.fromCol
+                    && old.toRow == bm.toRow && old.toCol == bm.toCol) {
+                if (bm.score <= old.score) return;
+                list.set(i, bm);
+                return;
+            }
+        }
+        list.add(bm);
+        ALL_ENTRIES.add(new Entry(board.copy(), side, bm));
+        totalEntries++;
+    }
+
+    private static String coord(Line ln) {
+        return "(" + ln.fr + "," + ln.fc + ")->(" + ln.tr + "," + ln.tc + ")";
     }
 }

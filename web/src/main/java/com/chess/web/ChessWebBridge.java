@@ -170,7 +170,7 @@ public class ChessWebBridge {
             Board board = FenCodec.parse(fen);
             Color color = colorIndex == 0 ? Color.RED : Color.BLACK;
             Difficulty d = toDifficulty(difficultyIndex);
-            Move move = new ChessAI(d).getBestMove(board, color);
+            Move move = new ChessAI(d, true).getBestMove(board, color);
             if (move == null) return "{}";
             return "{\"fromRow\":" + move.fromRow
                     + ",\"fromCol\":" + move.fromCol

@@ -19,17 +19,57 @@ import java.util.concurrent.TimeUnit;
  * core 的 {@link ChessAI} 只保留单线程搜索，供 Web 端（TeaVM）直接使用。
  */
 public class ParallelChessAI extends ChessAI {
-    private static final int THREAD_COUNT =
-            Math.max(1, Runtime.getRuntime().availableProcessors() - 1);
+    /** 并行总置换表内存预算（父实例 + 所有子实例） */
+    public static final int TT_MEMORY_BUDGET_BYTES = 64 * 1024 * 1024;
+    public static final int DEFAULT_MAX_THREADS = 4;
+    public static final int DEFAULT_CHILD_TT_SIZE = 1 << 18;
+    private static final int MIN_CHILD_TT_SIZE = 1 << 12;
+    private static final int MAX_CHILD_TT_SIZE = 1 << 21;
+
+    private static final int AVAILABLE_THREADS =
+            Math.max(1, Runtime.getRuntime().availableProcessors());
+
+    private final int maxThreads;
+    private final int childTtSize;
 
     public ParallelChessAI(Difficulty difficulty) {
+        this(difficulty, DEFAULT_MAX_THREADS, DEFAULT_CHILD_TT_SIZE);
+    }
+
+    /**
+     * @param maxThreads   并行线程上限（实际线程数还受可用核心、根着法数与内存预算限制）
+     * @param childTtSize  子实例置换表项数（2 的幂）
+     */
+    public ParallelChessAI(Difficulty difficulty, int maxThreads, int childTtSize) {
         super(difficulty);
+        this.maxThreads = Math.max(1, maxThreads);
+        this.childTtSize = normalizeChildTtSize(childTtSize);
+    }
+
+    private static int normalizeChildTtSize(int size) {
+        int s = Math.max(MIN_CHILD_TT_SIZE, Math.min(size, MAX_CHILD_TT_SIZE));
+        if ((s & (s - 1)) == 0) return s;
+        int p = Integer.highestOneBit(s);
+        return p >= MAX_CHILD_TT_SIZE ? MAX_CHILD_TT_SIZE : Math.min(p * 2, MAX_CHILD_TT_SIZE);
+    }
+
+    public int getMaxThreads() {
+        return maxThreads;
+    }
+
+    public int getChildTtSize() {
+        return childTtSize;
+    }
+
+    /** 计划使用的总置换表内存（字节）：父实例 + threads 个子实例 */
+    public int getPlannedTotalTtBytes(int threads) {
+        return getTtBytes() + Math.max(0, threads) * childTtSize * TT_ENTRY_BYTES;
     }
 
     @Override
     public Move getBestMove(Board board, Color color) {
         // 低难度或单核时直接用 core 的单线程搜索
-        if (THREAD_COUNT <= 1 || getMaxDepth() < 8) {
+        if (AVAILABLE_THREADS <= 1 || maxThreads <= 1 || getMaxDepth() < 8) {
             return super.getBestMove(board, color);
         }
 
@@ -38,13 +78,25 @@ public class ParallelChessAI extends ChessAI {
         Move bookMove = findBookMove(board, color);
         if (bookMove != null) {
             System.out.println("[AI] Book move: " + bookMove);
+            finishSearch(bookMove, evaluateFor(board, color));
             return bookMove;
         }
 
         List<Move> rootMoves = orderedRootMoves(board, color);
         if (rootMoves.isEmpty()) return null;
 
-        int threads = Math.min(THREAD_COUNT, 4);
+        int desiredThreads = Math.max(2, AVAILABLE_THREADS - 1);
+        int threads = Math.min(Math.min(maxThreads, desiredThreads), rootMoves.size());
+        // 按内存预算限制并行子实例数量
+        int remainingBytes = TT_MEMORY_BUDGET_BYTES - getTtBytes();
+        int childBytes = childTtSize * TT_ENTRY_BYTES;
+        int budgetThreads = childBytes > 0 ? remainingBytes / childBytes : 0;
+        threads = Math.min(threads, budgetThreads);
+
+        if (threads < 2) {
+            return super.getBestMove(board, color);
+        }
+
         ExecutorService executor = Executors.newFixedThreadPool(threads);
         List<Future<MoveScore>> futures = new ArrayList<>();
         long startMs = getSearchStartMs();
@@ -57,8 +109,9 @@ public class ParallelChessAI extends ChessAI {
 
             futures.add(executor.submit(() -> {
                 Board b = board.copy();
-                ChessAI ai = new ChessAI(getDifficulty());
+                ChessAI ai = new ChessAI(getDifficulty(), false, childTtSize);
                 ai.setSearchStartMs(startMs);
+                ai.setSoftTimeLimitMs(getSoftTimeLimitMs());
 
                 // 创建本地 Move 列表，引用新 board 上的棋子，避免多线程竞争
                 List<Move> localMoves = new ArrayList<>();
@@ -84,16 +137,18 @@ public class ParallelChessAI extends ChessAI {
                         }
                     }
                 }
-                return new MoveScore(resultMove, local.score);
+                return new MoveScore(resultMove, local.score, ai.getNodesSearched());
             }));
         }
 
         // 收集结果
         Move bestMove = rootMoves.get(0);
         int bestScore = Integer.MIN_VALUE + 1;
+        int totalNodes = 0;
         for (Future<MoveScore> future : futures) {
             try {
                 MoveScore ms = future.get();
+                totalNodes += ms.nodes;
                 if (ms.move != null && ms.score > bestScore) {
                     bestScore = ms.score;
                     bestMove = ms.move;
@@ -102,6 +157,7 @@ public class ParallelChessAI extends ChessAI {
                 e.printStackTrace();
             }
         }
+        addNodesSearched(totalNodes);
 
         executor.shutdown();
         try {
