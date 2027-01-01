@@ -719,6 +719,31 @@
     handleCellClick(e.clientX, e.clientY);
   });
 
+  // 手机端“更多”折叠菜单
+  var moreToggleBtn = document.getElementById('more-toggle');
+  var toolbarEl = document.querySelector('.toolbar');
+  function closeMoreMenu() {
+    if (!toolbarEl || !moreToggleBtn) return;
+    toolbarEl.classList.remove('more-open');
+    moreToggleBtn.setAttribute('aria-expanded', 'false');
+    moreToggleBtn.textContent = '更多';
+  }
+  if (moreToggleBtn && toolbarEl) {
+    moreToggleBtn.addEventListener('click', function () {
+      var open = toolbarEl.classList.toggle('more-open');
+      moreToggleBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+      moreToggleBtn.textContent = open ? '收起' : '更多';
+    });
+    toolbarEl.addEventListener('click', function (e) {
+      var target = e.target;
+      if (!target || target === moreToggleBtn || moreToggleBtn.contains(target)) return;
+      if (target.tagName === 'BUTTON') closeMoreMenu();
+    });
+    window.addEventListener('resize', function () {
+      if (window.innerWidth > 640) closeMoreMenu();
+    });
+  }
+
   newGameBtn.addEventListener('click', function () {
     startNewGame(difficultyIndex);
   });

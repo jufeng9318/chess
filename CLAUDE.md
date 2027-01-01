@@ -47,6 +47,7 @@ Multi-module Maven project. Packages stay under `com.chess.*`.
   - `engine/ParallelChessAI` / `ParallelOurEngine`：桌面端 HARD 多线程并行根搜索；`EngineSettings` / `ExternalOrInternalEngine` 管理外部引擎配置与失败回退；`ElephantEyeEngine` 为外部 UCCI 引擎适配器（`ProcessBuilder`）。
 - `cli/` — `EngineCLI` 命令行协议工具（ucci / setboard / setside / go / bench / quit），供 `test/ucci_benchmark.py` 调用。
 - `web/` — TeaVM 把 core 编译为 `web/target/generated-webapp/js/gen/core.js`；`ChessWebBridge` 用 `@JSExport` 暴露 `chessNewGame / chessRestart / chessClickCell / chessApplyAiMove / chessUndo / chessResign / chessAgreeDraw / chessGetState / chessPendingAiRequest / chessApplyAiResult / chessFindBestMove / chessExportRecord / chessLoadRecord / chessImportFen / chessExportFen / chessReplayState / chessAnalyzePly / chessLoadPuzzles / chessStartPuzzle / chessHint / chessPuzzleState`。前端 JS 在 `web/src/main/webapp/js/{board,app,ai-worker}.js`，AI 在 Web Worker 中单线程运行；残局关卡由 `web/pom.xml` 从 core 资源复制到 `generated-webapp/puzzles/classic.txt`，前端通过 `fetch('puzzles/classic.txt')` 加载，进度存 `localStorage` 的 `xiangqi.puzzles`。
+  - 手机端适配在 `web/src/main/webapp/css/style.css`（≤640px / ≤360px 断点、`env(safe-area-inset-*)` 安全区、42–44px 触控高度）；`index.html` 的 `#more-toggle` + `#toolbar-more` 在窄屏折叠次要操作，`app.js` 负责展开/收起。修改 `index.html`/`css`/`js` 等静态资源后，需递增 `sw.js` 的 `CACHE_NAME`。
 
 ## Key Conventions
 

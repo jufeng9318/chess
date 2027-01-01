@@ -1,5 +1,5 @@
 /* Service Worker：缓存静态资源，支持离线打开 */
-var CACHE_NAME = 'xiangqi-web-v3';
+var CACHE_NAME = 'xiangqi-web-v4';
 var ASSETS = [
   './',
   './index.html',
