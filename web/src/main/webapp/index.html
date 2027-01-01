@@ -2,9 +2,11 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#8B4513">
   <meta name="description" content="跨平台中国象棋人机对弈">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <title>中国象棋</title>
   <link rel="manifest" href="manifest.json">
   <link rel="icon" type="image/png" href="icons/icon-192.png">
@@ -14,27 +16,31 @@
 <body>
   <div id="app">
     <header class="toolbar">
-      <div class="toolbar-row">
-        <label class="field">难度
+      <div class="toolbar-row primary-row">
+        <label class="field"><span class="field-label">难度</span>
           <select id="difficulty" aria-label="难度">
             <option value="0">简单</option>
             <option value="1" selected>普通</option>
             <option value="2">困难</option>
           </select>
         </label>
-        <button id="new-game" type="button">新游戏</button>
-        <button id="puzzle-mode" type="button">残局闯关</button>
+        <button id="new-game" class="btn-primary" type="button">新游戏</button>
         <button id="undo" type="button">悔棋</button>
-        <button id="resign" type="button">认输</button>
-        <button id="draw" type="button">和棋</button>
-        <button id="sound-toggle" type="button">音效: 开</button>
+        <button id="puzzle-mode" type="button">残局闯关</button>
+        <button id="more-toggle" class="more-toggle" type="button"
+                aria-expanded="false" aria-controls="toolbar-more">更多</button>
       </div>
-      <div class="toolbar-row toolbar-row-2">
-        <button id="save-record" type="button">保存棋谱</button>
-        <button id="open-record" type="button">打开棋谱</button>
-        <input id="record-file" type="file" accept=".json,.xq.json,application/json" hidden>
-        <button id="import-fen" type="button">导入FEN</button>
-        <button id="export-fen" type="button">导出FEN</button>
+      <div id="toolbar-more" class="toolbar-more">
+        <div class="toolbar-row toolbar-row-2">
+          <button id="resign" type="button">认输</button>
+          <button id="draw" type="button">和棋</button>
+          <button id="sound-toggle" type="button">音效: 开</button>
+          <button id="save-record" type="button">保存棋谱</button>
+          <button id="open-record" type="button">打开棋谱</button>
+          <input id="record-file" type="file" accept=".json,.xq.json,application/json" hidden>
+          <button id="import-fen" type="button">导入FEN</button>
+          <button id="export-fen" type="button">导出FEN</button>
+        </div>
       </div>
       <div class="status-row">
         <span class="side-badge">执红先行</span>
@@ -74,10 +80,10 @@
       <div class="panel-head">
         <span class="panel-title">棋谱</span>
         <div class="nav-buttons">
-          <button id="nav-first" type="button" title="首步">|&lt;</button>
-          <button id="nav-prev" type="button" title="上一步">&lt;</button>
-          <button id="nav-next" type="button" title="下一步">&gt;</button>
-          <button id="nav-last" type="button" title="末步">&gt;|</button>
+          <button id="nav-first" type="button" title="首步" aria-label="首步">|&lt;</button>
+          <button id="nav-prev" type="button" title="上一步" aria-label="上一步">&lt;</button>
+          <button id="nav-next" type="button" title="下一步" aria-label="下一步">&gt;</button>
+          <button id="nav-last" type="button" title="末步" aria-label="末步">&gt;|</button>
         </div>
         <button id="exit-review" type="button" disabled>返回对局</button>
       </div>
