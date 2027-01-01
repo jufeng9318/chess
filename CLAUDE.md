@@ -38,7 +38,7 @@ Multi-module Maven project. Packages stay under `com.chess.*`.
 - `core/` — 纯 Java 核心，不依赖 JavaFX / 进程 / 文件 IO / 多线程，可被 TeaVM 编译到 Web：
   - `model/`: `Board` 10×9 网格；`Piece` 带 row/col；`Move` 支持 execute/undo；`MoveValidator` 集中实现所有走子规则（蹩马腿、塞象眼、炮翻山、过河兵、将帅对面、将军检测）；`FenCodec` 负责 FEN 导入导出。
   - `pieces/`: 各棋子子类，只覆盖 `getChar()` 用于显示。
-  - `ai/`: `ChessAI`（单线程 Alpha-Beta + PVS + LMR + 置换表 + Killer/History + 静态搜索 + 期望窗口）、`Evaluator`、`OpeningBook`、`EndgameTable`、`PositionAnalyzer` / `RecordAnalysis`（复盘分析）、`Difficulty`（EASY/MEDIUM/HARD；`ChessAI` 映射深度 4/6/10，软时限 6 秒、硬时限 8 秒）、`ChessEngine` / `OurEngine`。
+  - `ai/`: `ChessAI`（单线程 Alpha-Beta + PVS + LMR + 置换表 + Killer/History + 静态搜索 + 期望窗口；被将军时不限宽度搜索全部解将着法，静态搜索只搜合法着法）、`Evaluator`、`OpeningBook`（Zobrist 哈希、数百条开局变化、返回前校验合法性）、`EndgameTable`、`PositionAnalyzer` / `RecordAnalysis`（复盘分析）、`Difficulty`（EASY/MEDIUM/HARD 唯一配置来源：最大深度 4/6/10、软/硬时限、EASY 拟人失误概率；Web 端使用更短软时限）、`ChessEngine` / `OurEngine`。
   - `game/`: `GameSession` 无 UI 状态机（PLAYER_TURN → AI_THINKING → GAME_OVER，含重复局面/60 回合/长将/认输/和棋，以及残局 `startFrom/startPuzzle/requestHint` 流程），通过 `GameListener` 通知 UI、通过 `AiRunner` 异步请求 AI；`GameRecord` / `MoveRecord` / `ChineseNotation` / `PositionKey` 支持棋谱、中文记谱与复盘；`game/puzzle/` 提供 `Puzzle` / `PuzzleCodec` / `PuzzleLibrary`，关卡数据在 `core/src/main/resources/puzzles/classic.txt`（12 关，`PuzzleValidationTest` 校验解法合法性）。
 - `desktop/` — JavaFX 桌面端（离线单机）：
   - `Main`、`view/BoardCanvas`（Canvas 命令式绘制，字体资源在 `desktop/src/main/resources/fonts`）、`view/GameView`。

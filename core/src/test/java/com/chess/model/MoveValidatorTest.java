@@ -177,4 +177,99 @@ class MoveValidatorTest {
         b.set(0, 4, new Chariot(Color.BLACK, 0, 4));
         assertTrue(MoveValidator.isCheck(b, Color.RED));
     }
+
+    @Test
+    void directCheckDetectionByCannon() {
+        Board b = new Board();
+        b.set(9, 4, new King(Color.RED, 9, 4));
+        b.set(0, 3, new King(Color.BLACK, 0, 3));
+        b.set(5, 4, new Cannon(Color.BLACK, 5, 4));
+        assertFalse(MoveValidator.isCheck(b, Color.RED), "无炮架不应将军");
+
+        b.set(7, 4, new Pawn(Color.RED, 7, 4)); // 炮架
+        assertTrue(MoveValidator.isCheck(b, Color.RED), "一个炮架应将军");
+
+        b.set(8, 4, new Pawn(Color.RED, 8, 4)); // 两个炮架挡住
+        assertFalse(MoveValidator.isCheck(b, Color.RED), "两个棋子应挡住炮");
+    }
+
+    @Test
+    void directCheckDetectionByHorse() {
+        Board b = new Board();
+        b.set(9, 4, new King(Color.RED, 9, 4));
+        b.set(0, 3, new King(Color.BLACK, 0, 3));
+        b.set(7, 3, new Horse(Color.BLACK, 7, 3));
+        assertTrue(MoveValidator.isCheck(b, Color.RED));
+
+        b.set(8, 3, new Pawn(Color.RED, 8, 3)); // 蹩马腿
+        assertFalse(MoveValidator.isCheck(b, Color.RED));
+    }
+
+    @Test
+    void directCheckDetectionByPawn() {
+        Board b = new Board();
+        b.set(9, 4, new King(Color.RED, 9, 4));
+        b.set(0, 3, new King(Color.BLACK, 0, 3));
+
+        b.set(8, 4, new Pawn(Color.BLACK, 8, 4));
+        assertTrue(MoveValidator.isCheck(b, Color.RED), "黑卒正面将军");
+
+        b.set(8, 4, null);
+        b.set(9, 3, new Pawn(Color.BLACK, 9, 3));
+        assertTrue(MoveValidator.isCheck(b, Color.RED), "过河黑卒横向将军");
+
+        // 红兵对黑将
+        Board b2 = new Board();
+        b2.set(0, 4, new King(Color.BLACK, 0, 4));
+        b2.set(9, 3, new King(Color.RED, 9, 3));
+        b2.set(1, 4, new Pawn(Color.RED, 1, 4));
+        assertTrue(MoveValidator.isCheck(b2, Color.BLACK));
+
+        b2.set(1, 4, null);
+        b2.set(0, 5, new Pawn(Color.RED, 0, 5));
+        assertTrue(MoveValidator.isCheck(b2, Color.BLACK), "过河红兵横向将军");
+    }
+
+    @Test
+    void directIsCheckMatchesBruteForceOnRandomPositions() {
+        Board board = new Board();
+        board.init();
+        java.util.Random rng = new java.util.Random(20270101L);
+        for (int ply = 0; ply < 50; ply++) {
+            assertEquals(bruteIsCheck(board, Color.RED), MoveValidator.isCheck(board, Color.RED),
+                    "ply " + ply + " RED");
+            assertEquals(bruteIsCheck(board, Color.BLACK), MoveValidator.isCheck(board, Color.BLACK),
+                    "ply " + ply + " BLACK");
+            List<Move> moves = MoveValidator.getAllLegalMoves(board, Color.RED);
+            if (moves.isEmpty()) break;
+            Move pick = moves.get(rng.nextInt(moves.size()));
+            pick.execute(board);
+            List<Move> reply = MoveValidator.getAllLegalMoves(board, Color.BLACK);
+            if (reply.isEmpty()) break;
+            Move pick2 = reply.get(rng.nextInt(reply.size()));
+            pick2.execute(board);
+        }
+    }
+
+    private static boolean bruteIsCheck(Board board, Color color) {
+        Piece king = null;
+        for (int r = 0; r < Board.ROWS && king == null; r++) {
+            for (int c = 0; c < Board.COLS; c++) {
+                Piece p = board.get(r, c);
+                if (p != null && p.type == PieceType.KING && p.color == color) {
+                    king = p;
+                    break;
+                }
+            }
+        }
+        if (king == null) return true;
+        if (MoveValidator.isKingsFacing(board)) return true;
+        Color enemy = color.opposite();
+        for (Piece p : board.getAllPieces(enemy)) {
+            for (Move m : MoveValidator.getLegalMoves(board, p)) {
+                if (m.toRow == king.row && m.toCol == king.col) return true;
+            }
+        }
+        return false;
+    }
 }

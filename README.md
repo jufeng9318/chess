@@ -187,14 +187,14 @@ chinese-chess/
 | 组件 | 实现方式 |
 |------|---------|
 | 搜索算法 | Alpha-Beta 剪枝 + PVS（主要变例搜索）+ LMR（延迟缩减） |
-| 置换表 | Zobrist 哈希 + 定长数组，支持 ALPHA/BETA/EXACT 三种节点类型 |
+| 置换表 | Zobrist 哈希 + 定长数组，支持 ALPHA/BETA/EXACT 三种节点类型，将杀分按 ply 调整 |
 | 着法排序 | MVV-LVA（吃子着法优先）+ Killer Move + History Heuristic |
-| 动态搜索 | 深度 ≥4 时限制搜索宽度；静态搜索（Quiescence Search）解决地平线效应 |
+| 动态搜索 | 被将军时搜索全部解将着法且不限宽度；非被将军深度 ≥4 时限制宽度；静态搜索仅搜索过滤后的合法着法，被将军时不做 stand-pat |
 | 期望窗口 | Aspiration Window，以上一层分数为中心开窗口加速搜索 |
-| 时间控制 | 软时限 6 秒（停止加深）/ 硬时限 8 秒（中止搜索） |
-| 评估函数 | 子力价值 + 位置加成表（PST）+ 王安全 + 过河兵增值 |
-| 难度控制 | EASY=4层 / MEDIUM=6层 / HARD=10层（桌面端 HARD 多线程并行） |
-| 开局库 | 内置常见开局着法，命中时直接返回并记录日志 |
+| 时间控制 | 由 `Difficulty` 配置：EASY 1s/2s、MEDIUM 3s/5s、HARD 6s/8s（软/硬时限；Web 端软时限 0.5s/2s/6s） |
+| 评估函数 | 子力价值 + 位置加成表（PST）+ 王安全 + 过河兵增值；`isCheck` 直接攻击检测 |
+| 难度控制 | `Difficulty` 唯一配置：EASY=4层（带拟人失误）/ MEDIUM=6层 / HARD=10层（桌面端 HARD 多线程并行） |
+| 开局库 | Zobrist 哈希索引，数百条常见开局变化，按评分排序并从前 1/3 随机选择，返回前校验合法性 |
 
 ### 子力价值
 
@@ -226,7 +226,7 @@ chinese-chess/
 
 - 外部 UCCI 引擎需用户自备可执行文件（如 Pikafish / ElephantEye）并在桌面端“引擎设置”中配置路径；未配置时自动使用内置引擎。
 - 内置 AI 为纯 Java 搜索：Web 端在 Web Worker 中单线程运行，HARD 难度单步思考可能耗时数秒；桌面端 HARD 使用多线程并行根搜索。
-- 尚未内置云端棋谱；残局关卡为首批 12 关经典杀法，可在 `core/src/main/resources/puzzles/classic.txt` 继续扩充；开局库覆盖常见开局，非开局阶段由搜索计算。
+- 尚未内置云端棋谱；残局关卡为首批 12 关经典杀法，可在 `core/src/main/resources/puzzles/classic.txt` 继续扩充；开局库覆盖数百条常见开局变化，非开局阶段由搜索计算。
 - Web 端需通过 HTTP(S) 访问（不能直接 `file://`），以便启用 Web Worker、Service Worker 与 PWA 离线缓存。
 - 桌面端依赖 JavaFX 21，需要 JDK 17+；Windows 下需手动指定 JDK 17 路径。
 

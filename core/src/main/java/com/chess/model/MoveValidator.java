@@ -218,7 +218,7 @@ public class MoveValidator {
         return filtered;
     }
 
-    // === 检测是否将军 ===
+    // === 检测是否将军（从将帅位置反向扫描攻击源）===
     public static boolean isCheck(Board board, Color color) {
         Piece king = null;
         outer:
@@ -233,16 +233,64 @@ public class MoveValidator {
         }
         if (king == null) return true; // 将帅被吃了
 
-        // 将帅对面视为被将军
-        if (isKingsFacing(board)) return true;
-
         Color enemy = (color == Color.RED) ? Color.BLACK : Color.RED;
-        for (Piece p : board.getAllPieces(enemy)) {
-            List<Move> moves = getLegalMoves(board, p);
-            for (Move m : moves) {
-                if (m.toRow == king.row && m.toCol == king.col) return true;
+        int kr = king.row;
+        int kc = king.col;
+
+        // 1. 车 / 炮 / 将帅对面：沿四条直线扫描
+        int[][] dirs = {{0, 1}, {0, -1}, {1, 0}, {-1, 0}};
+        for (int[] d : dirs) {
+            int r = kr + d[0];
+            int c = kc + d[1];
+            int blockers = 0;
+            while (r >= 0 && r < Board.ROWS && c >= 0 && c < Board.COLS) {
+                Piece p = board.get(r, c);
+                if (p != null) {
+                    if (blockers == 0) {
+                        if (p.color == enemy && p.type == PieceType.CHARIOT) return true;
+                        if (p.color == enemy && p.type == PieceType.KING && c == kc) return true;
+                        // 第一个棋子作为炮的潜在炮架，继续向后扫描
+                        blockers = 1;
+                    } else {
+                        if (p.color == enemy && p.type == PieceType.CANNON) return true;
+                        break;
+                    }
+                }
+                r += d[0];
+                c += d[1];
             }
         }
+
+        // 2. 马：检查能跳到将帅位置的 8 个敌方马位及马腿
+        int[][] horseDeltas = {{-2, -1}, {-2, 1}, {-1, -2}, {-1, 2},
+                               {1, -2}, {1, 2}, {2, -1}, {2, 1}};
+        for (int[] d : horseDeltas) {
+            int hr = kr + d[0];
+            int hc = kc + d[1];
+            if (hr < 0 || hr >= Board.ROWS || hc < 0 || hc >= Board.COLS) continue;
+            Piece p = board.get(hr, hc);
+            if (p == null || p.color != enemy || p.type != PieceType.HORSE) continue;
+            int legRow = hr + (-d[0]) / 2;
+            int legCol = hc + (-d[1]) / 2;
+            if (isEmpty(board, legRow, legCol)) return true;
+        }
+
+        // 3. 兵/卒：正面与过河后侧面
+        int enemyForward = (enemy == Color.RED) ? -1 : 1;
+        int pawnRow = kr - enemyForward;
+        if (pawnRow >= 0 && pawnRow < Board.ROWS) {
+            Piece p = board.get(pawnRow, kc);
+            if (p != null && p.color == enemy && p.type == PieceType.PAWN) return true;
+        }
+        if (inRiver(enemy, kr)) {
+            for (int dc = -1; dc <= 1; dc += 2) {
+                int pc = kc + dc;
+                if (pc < 0 || pc >= Board.COLS) continue;
+                Piece p = board.get(kr, pc);
+                if (p != null && p.color == enemy && p.type == PieceType.PAWN) return true;
+            }
+        }
+
         return false;
     }
 
